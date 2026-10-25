@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "family": "tag36h11",
+  "tag_id": 0,
+  "tag_size_m": 0.1,
+  "min_edge_px": 16.0,
+  "border_margin_px": 2.0,
+  "max_reprojection_rms_px": 2.0,
+  "ambiguity_error_gap_px": 0.25,
+  "ambiguity_angle_deg": 5.0,
+  "min_depth_m": 0.1,
+  "max_depth_m": 3.0,
+  "max_hamming": 0,
+  "quad_decimate": 1.0
+}

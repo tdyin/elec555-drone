@@ -1,0 +1,10 @@
+iniconfig==2.3.1
+numpy==2.2.6
+opencv-python-headless==4.12.0.88
+packaging==26.3
+pluggy==1.7.0
+pupil_apriltags==1.0.4.post11
+Pygments==2.21.0
+pytest==8.4.2
+setuptools==84.2.1
+wheel==0.48.0

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "width": 320,
+  "height": 320,
+  "fx": 250.0,
+  "fy": 250.0,
+  "cx": 159.5,
+  "cy": 159.5,
+  "distortion": [0.0, 0.0, 0.0, 0.0, 0.0],
+  "provenance": "SYNTHETIC DEMO ONLY; not measured AI-deck intrinsics"
+}
