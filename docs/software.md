@@ -116,6 +116,19 @@ Defaults require ≥20 training and ≥5 held-out views and held-out RMS ≤1 px
 
 `drone-ranging simulate-live` streams a finalized recording through the slot and worker at `--fps`, optionally slowing detection with `--detector-delay-ms`. Frames are re-stamped at injection with unknown capture time; without `--assumed-receive-delay-ms` everything is stale by design. Its output is labeled `simulated_live`, `control_eligible: false`, and is not latency evidence.
 
+## AI-deck stream client (A05/C02 software)
+
+`acquisition/aideck.py` implements the NanoCockpit streamer protocol from aideck-gap8-examples 2026.10.2 without the vendor package:
+
+- `TCPFramer` splits `[u16 length][CPX header][payload]` frames and rejects oversize lengths or unknown CPX versions. `BufferReassembler` rebuilds BUFFER_BEGIN/DATA sequences. It ignores the sender's 4-byte padding, verifies CRC32 when the sender provides one, and counts aborted buffers, stray packets, and checksum failures. It never guesses missing data.
+- `decode_image` accepts only metadata v10, gray8, and an exact `width × height` payload.
+- `FrameSequencer` unwraps the 32-bit GAP8 µs clock and the 8-bit camera counter into `capture_timestamp_ns` (clock `aideck_gap8_frame_end_us`) and `dropped_since_previous`. Gaps of 255 frame periods or more are flagged as ambiguous. A clock that does not advance ends the session.
+- `ClockOffsetEstimator` bounds the GAP8-to-host offset from below and above. The upper bound holds because a frame cannot arrive before capture. The lower bound holds because the GAP8 cannot receive a reply before the host sends it. It uses a 5 s window plus 100 ppm drift and returns a `ClockMapping` that `AgePolicy` can consume. Without reply stats (the stock streamer) it returns nothing.
+- `AIDeckStream` is one TCP session. Frame IDs are a per-session host sequence, and capture timestamps are only comparable within a session. Timeouts, remote close, and protocol errors raise; reconnecting is left to the caller and never re-enables anything.
+- `record_stream` writes through a bounded drop-counting queue on a separate thread and finalizes whatever arrived. Recorder drops appear as `frame_id` gaps and in `stream_summary.json`.
+
+The capture timestamp marks the end of readout, so exposure started earlier by the exposure plus readout time. That interval is not included in the age bound and must be accounted for in C02. Testing so far uses a simulated streamer built from the vendor C sources' packet layout, not a real device.
+
 ## Flight control logic (F02-F04 software, no I/O)
 
 The `control` package contains pure logic only. There is no radio adapter or motor command path.
@@ -130,7 +143,7 @@ A host-side LAND after `link_lost` cannot reach the vehicle; installed firmware 
 
 ## Deliberately unfinished integration
 
-- Real AI-deck framing/transport, reconnect, and live timestamps need a captured stream and verified firmware choice.
+- The AI-deck client is untested on hardware; live ranging from the stream (stream → `LatestFrameSlot` → `LiveRangingWorker`) is not wired into a CLI command yet.
 - Real checkerboard captures and their held-out validation (B03/B04 acceptance) need the actual camera.
 - Capture-to-host clock mapping and receive-delay bounds must be measured (C02); the age policy only consumes them. Frozen-frame detection is not implemented. A repeated image may be a stationary scene; pixel equality alone is not proof of a frozen camera.
 - There is no radio adapter, firmware command path, or telemetry ingestion. Controller gains and acceleration limits are untuned; the camera mount is unmeasured.

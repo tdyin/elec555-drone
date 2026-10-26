@@ -93,6 +93,15 @@ cd ~/Dev/aideck-gap8-examples-2026.10.2/nanocockpit/client/aideck_cpx_streamer
 ~/.local/bin/uv run plt_viewer -save ~/Dev/elec555-drone/data/bench/a05-stream
 ```
 
+or, to get a recording this project can replay and calibrate from (saves to a new directory and prints drop/fault counts):
+
+```bash
+cd ~/Dev/elec555-drone
+.venv/bin/drone-ranging aideck-record --output data/bench/a05-stream-01 --frames 100
+```
+
+The prebuilt streamer is compiled without `CPX_SPI_BIDIRECTIONAL` and without `STREAMER_SEND_CHECKSUM` (`nanocockpit/examples/streamer/config.h`). As a result, replies never reach the GAP8, so there is no round-trip clock mapping, and frames carry no CRC (`unchecked_buffers` in `stream_summary.json`). C02 needs a streamer rebuilt with `CPX_SPI_BIDIRECTIONAL`. The vendor warns this lowers SPI bandwidth, so check the frame rate after the rebuild. Do this only after the stock image works.
+
 The streamer default is HALF format, 160×160 at 60 fps, with fixed exposure. FULL is 320×320. The camera calibration (B03/B04) must use whichever format is finally deployed. This flash overwrites the GAP8 bootloader. Over-the-air GAP8 updates then need the steps in Bitcraze's "switching firmware" guide.
 
 ## Startup and the known connection stall

@@ -106,6 +106,10 @@ class RecordingWriter:
         self._ids.add(metadata.frame_id)
         self._count += 1
 
+    @property
+    def frame_count(self) -> int:
+        return self._count
+
     def close(self, *, complete: bool = True) -> None:
         if self._closed:
             return

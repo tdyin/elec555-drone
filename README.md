@@ -117,12 +117,25 @@ With `pip install -e '.[hardware]'`, the radio plugged in, and **propellers remo
 
 It logs battery, flags, attitude, RSSI, and link latency for 2 minutes, then reconnects 3 times. It never sends setpoints or writes parameters. Exit 0 means A04 passed, 5 means an acceptance check failed, and 4 means the connection stalled (try `--power-cycle-first`). Use `--power-cycle-first` to capture the boot log, which shows deck-detection errors. See [docs/setup.md](docs/setup.md).
 
+## Record from the AI-deck camera
+
+After the GAP8 streamer is flashed (A05; see [docs/setup.md](docs/setup.md)), join the `aideck-nanocockpit` WiFi and run:
+
+```bash
+.venv/bin/drone-ranging aideck-record --output data/bench/a05-stream-01 --frames 100
+```
+
+This speaks the NanoCockpit protocol directly (CPX over TCP, port 5000) and writes a normal recording that `replay` and `calibrate` accept. Each frame keeps the camera's frame counter, camera-side drop count, and GAP8 end-of-frame timestamp. `stream_summary.json` records why the session ended, checksum and sequence faults, recorder drops, and frame intervals. Exit 0 means the requested frames arrived; 4 means the stream ended early (frames received so far are still finalized).
+
+The client sends the same round-trip replies as the vendor viewer. If the streamer was built with `CPX_SPI_BIDIRECTIONAL`, these give a measured GAP8-to-host clock mapping, so measurement age becomes known (C02). The prebuilt streamer leaves that option off, so age stays unknown and live results are stale by design.
+
 ## Project structure
 
 ```text
 src/drone_ranging/
   acquisition/recording.py    recording writer, integrity checks, replay iterator
   acquisition/latest.py       latest-frame slot and drop-counting recorder queue
+  acquisition/aideck.py       AI-deck NanoCockpit stream client, clock mapping, live recorder
   perception/detector.py     AprilTag 3 adapter and coded corner ordering
   perception/geometry.py     IPPE candidates, distortion handling, width baseline
   perception/pipeline.py     target selection, validity gates, results and overlays
@@ -146,4 +159,4 @@ docs/software.md             contracts, coordinate frames, limitations
 reports/software-baseline.md     verification evidence and remaining work
 ```
 
-There is a read-only radio check but no motor command path, flight telemetry ingestion, or live camera adapter in this version; the flight supervisor and controller are exercised only against a mock command sink. Next work is a real AI-deck stream adapter and real checkerboard captures, followed by bench validation. [Development plan](DEVELOPMENT_PLAN.md) and [software baseline report](reports/software-baseline.md) track the distinction between implemented software and hardware acceptance.
+There is a read-only radio check and an AI-deck stream recorder (tested only against a simulated streamer so far), but no motor command path or flight telemetry ingestion; the flight supervisor and controller are exercised only against a mock command sink. Next work is the first real stream (A05) and real checkerboard captures, followed by bench validation. [Development plan](docs/DEVELOPMENT_PLAN.md) and [software baseline report](reports/software-baseline.md) track the distinction between implemented software and hardware acceptance.

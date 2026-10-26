@@ -109,6 +109,14 @@ Pushed `4c7364c` and `711ba23` to `origin/main` over SSH because HTTPS
 authentication was unavailable; the saved remote URL was not changed. This log
 was written after that push.
 
+## 2026-10-26 (evening): Photos, print targets, and stream client
+
+The owner added photos of the drone and scale (`photo/`). Reviewing them established the camera direction and deck order; results are in [hardware.md](../docs/hardware.md) and the A01/A02 photo rows of the [job log](job-log.md). Two items keep both jobs open: the AI-deck revision is not legible, and the battery lead loops under the back-left propeller arc. The photos show propellers fitted, which is a reminder to remove them before powered bench work.
+
+Added vector PDF generators for the tag and the calibration checkerboard (`print-tag`, `print-checkerboard`) and committed ready-to-print copies under `docs/targets/`. They were checked by rendering the PDFs and detecting them with the project's own detectors.
+
+Added the AI-deck stream client (`aideck-record`), written from the vendor client and GAP8 sources rather than depending on them. Its tests found a field-offset bug before any hardware was involved. Reading the vendor sources showed that the prebuilt streamer sends replies one way only and adds no checksums. Measured image age (C02) therefore needs a rebuilt streamer; until then, live results stay stale by design.
+
 ## Status and next work
 
 Checked-off jobs and their evidence are listed in the [job log](job-log.md).
