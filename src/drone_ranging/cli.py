@@ -164,8 +164,18 @@ def main(argv: list[str] | None = None) -> int:
                     "e.g. bcAI,bcFlow2; 'none' for no decks; omit if inventory is unknown")
     hw.add_argument("--power-cycle-first", action="store_true",
                     help="Reboot the STM32 via the radio before connecting (motors stay off)")
+    tag = commands.add_parser("print-tag", help="Write a printable vector tag36h11 PDF at exact size (B01)")
+    tag.add_argument("--output", type=Path, required=True, help="New PDF file")
+    tag.add_argument("--tag-id", type=int, default=0)
+    tag.add_argument("--size-mm", type=float, default=100.0, help="Black square edge length")
+    tag.add_argument("--paper", choices=["letter", "a4"], default="letter")
     args = parser.parse_args(argv)
     try:
+        if args.command == "print-tag":
+            from .target import write_tag_pdf
+            path = write_tag_pdf(args.output, args.tag_id, args.size_mm, args.paper)
+            print(f"Wrote {path.resolve()}; print at 100% and measure the black square before setting tag_size_m.")
+            return 0
         if args.command == "hw-check":
             from .hardware.crazyflie_check import ConnectionStalled, run_bench_check
             expected = None

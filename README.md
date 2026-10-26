@@ -77,6 +77,14 @@ Images are imported in lexicographic filename order; zero-pad sequence numbers. 
 
 For real timestamps, dropped-frame counts, placement IDs, or surveyed reference depth, use the recording API in [docs/software.md](docs/software.md). The CLI importer cannot infer these from filenames. Frame dimensions must exactly match calibration; resizing/cropping is never performed silently. Set `tag_size_m` to the measured distance between detection corners, excluding the surrounding white paper.
 
+## Print the target
+
+A ready-to-print target is in [docs/targets/tag36h11-id0-100mm-letter.pdf](docs/targets/tag36h11-id0-100mm-letter.pdf) (ID 0, 100 mm black square, matching `configs/ranging.json`). Print at 100% / actual size, check the rulers, then measure the black square with calipers and set `tag_size_m` to the measured value. Other IDs, sizes, or A4 paper:
+
+```bash
+.venv/bin/drone-ranging print-tag --output data/bench/tag.pdf --tag-id 0 --size-mm 100 --paper a4
+```
+
 ## Calibrate the camera
 
 Record checkerboard views at the actual stream resolution (for example with `record-images`), then:
@@ -129,7 +137,8 @@ src/drone_ranging/
   config.py                  validated calibration/target configuration and hashes
   reporting.py               pooled and placement-level metrics
   synthetic.py               deterministic tag and checkerboard renderer
-  cli.py                     demo, record-images, replay, calibrate, simulate-live
+  target.py                  printable vector tag36h11 PDF at exact size
+  cli.py                     demo, record-images, replay, calibrate, simulate-live, print-tag
 configs/                     examples; calibration is synthetic, mount is unverified
 tests/                       geometry, detector, recording, calibration, live, control, CLI
 data/{calibration,bench,flights}/  local data, excluded from version control
