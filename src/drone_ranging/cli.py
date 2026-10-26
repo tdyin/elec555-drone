@@ -154,8 +154,41 @@ def main(argv: list[str] | None = None) -> int:
     live.add_argument("--assumed-receive-delay-ms", type=float,
                       help="ASSUMED capture-to-receive bound; omit to treat age as unknown (stale)")
     live.add_argument("--log", type=Path, help="New JSONL status log")
+    hw = commands.add_parser("hw-check", help="Read-only Crazyflie link/telemetry/reconnect check (A04)")
+    hw.add_argument("--uri", default="radio://0/80/2M")
+    hw.add_argument("--output", type=Path, required=True, help="New directory")
+    hw.add_argument("--duration-s", type=float, default=120)
+    hw.add_argument("--period-ms", type=int, default=100)
+    hw.add_argument("--reconnects", type=int, default=3)
+    hw.add_argument("--expect-decks", help="Comma-separated deck params from the A01 inventory, "
+                    "e.g. bcAI,bcFlow2; 'none' for no decks; omit if inventory is unknown")
+    hw.add_argument("--power-cycle-first", action="store_true",
+                    help="Reboot the STM32 via the radio before connecting (motors stay off)")
     args = parser.parse_args(argv)
     try:
+        if args.command == "hw-check":
+            from .hardware.crazyflie_check import ConnectionStalled, run_bench_check
+            expected = None
+            if args.expect_decks is not None:
+                expected = [] if args.expect_decks.strip().lower() == "none" else [
+                    d.strip() for d in args.expect_decks.split(",") if d.strip()]
+            try:
+                summary = run_bench_check(args.uri, args.output, duration_s=args.duration_s,
+                                          period_ms=args.period_ms, reconnects=args.reconnects,
+                                          expected_decks=expected,
+                                          power_cycle_first=args.power_cycle_first)
+            except ConnectionStalled as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 4
+            acceptance = summary["acceptance"]
+            print(dumps({"checks": acceptance["checks"], "decks": summary["decks_detected"],
+                         "battery": summary["battery"]["vbat_v"]}))
+            for line in summary["deck_console_lines"]:
+                print(f"boot: {line}")
+            for note in acceptance["notes"]:
+                print(f"note: {note}")
+            print("A04 " + ("PASS" if acceptance["pass"] else "NOT PASSED") + f"; evidence in {args.output}")
+            return 0 if acceptance["pass"] else 5
         if args.command == "calibrate":
             ids = None
             if args.validation_ids:

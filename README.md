@@ -97,6 +97,16 @@ Counts are inner corners; the square size must be measured. Every 5th detected v
 
 Frames pass through a single-slot latest-frame mailbox; a slow detector skips frames rather than queueing them. Status lines show VALID/INVALID/STALE, age, and received/processed/skipped counts. Without a measured or assumed receive-delay bound, age is unknown and every result is STALE by design. This is a simulation, not latency evidence.
 
+## Check the Crazyflie link (read-only)
+
+With `pip install -e '.[hardware]'`, the radio plugged in, and **propellers removed**:
+
+```bash
+.venv/bin/drone-ranging hw-check --output data/bench/a04-new --expect-decks bcAI,bcFlow2
+```
+
+It logs battery, flags, attitude, RSSI, and link latency for 2 minutes, then reconnects 3 times. It never sends setpoints or writes parameters. Exit 0 means A04 passed, 5 means an acceptance check failed, and 4 means the connection stalled (try `--power-cycle-first`). Use `--power-cycle-first` to capture the boot log, which shows deck-detection errors. See [docs/setup.md](docs/setup.md).
+
 ## Project structure
 
 ```text
@@ -113,6 +123,7 @@ src/drone_ranging/
   control/coordinator.py     supervisor + controller -> command sink (mock only)
   calibration.py             checkerboard detection, fit, held-out validation
   simulate.py                simulated live stream from a recording
+  hardware/                  read-only Crazyflie bench check (cflib) and pure analysis
   config.py                  validated calibration/target configuration and hashes
   reporting.py               pooled and placement-level metrics
   synthetic.py               deterministic tag and checkerboard renderer
@@ -124,4 +135,4 @@ docs/software.md             contracts, coordinate frames, limitations
 reports/software-baseline.md     verification evidence and remaining work
 ```
 
-There is no radio client, motor command path, telemetry ingestion, or live camera adapter in this version; the flight supervisor and controller are exercised only against a mock command sink. Next work is a real AI-deck stream adapter and real checkerboard captures, followed by bench validation. [Development plan](DEVELOPMENT_PLAN.md) and [software baseline report](reports/software-baseline.md) track the distinction between implemented software and hardware acceptance.
+There is a read-only radio check but no motor command path, flight telemetry ingestion, or live camera adapter in this version; the flight supervisor and controller are exercised only against a mock command sink. Next work is a real AI-deck stream adapter and real checkerboard captures, followed by bench validation. [Development plan](DEVELOPMENT_PLAN.md) and [software baseline report](reports/software-baseline.md) track the distinction between implemented software and hardware acceptance.

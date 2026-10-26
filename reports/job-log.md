@@ -15,11 +15,30 @@ Revision: working tree on top of `0ea07b2` (second session, uncommitted at time 
 | F02 | 2026-10-26 | `0ea07b2`+, `configs/control.json` | `tests/test_controller.py`: too near/far, deadband, speed/acceleration bounds, displacement budget, invalid/stale/unknown-age estimates, envelope and bearing limits, closed-loop replay | Pass | Tune gain/acceleration after F01 and D-series flight response |
 | F03 | 2026-10-26 | `0ea07b2`+, `configs/control.json` | `tests/test_supervisor.py`: full DISARMED→…→DISARMED sequence, abort, link/positioning/battery/boundary faults, operator-enabled TRACK only after 0.5 s freshness, vision-loss hold/land, no auto-resume, flicker regression | Pass | Hardware fault tests F05-F07 with the D02 command path |
 
+## Hardware session 2026-10-26 (props off, read-only)
+
+| Job | Date | Config / revision | Evidence | Result | Next action |
+| --- | --- | --- | --- | --- | --- |
+| A03 | 2026-10-26 | Linux x86_64, `cflib==0.1.34`, Crazyflie firmware 2025.09.1 CLEAN, nRF51 2025.02 | [docs/setup.md](../docs/setup.md): radio and USB detected, versions pinned, recovery method identified | Partial — host/radio pass; AI-deck toolchain not started (no AI-deck detected) | Set up the GAP8/ESP32 toolchain once the AI-deck is fitted |
+| A04 | 2026-10-26 | same; `hw-check --duration-s 120 --reconnects 3` | [a04-2026-10-26-summary.json](a04-2026-10-26-summary.json); full telemetry in `data/bench/a04-2026-10-26/` (not versioned) | **Not passed.** 1201/1201 samples per block over 120 s, 0 resets, 0 connection losses, 0 gaps, 3/3 reconnects (≈4 s each), link quality ≥99.9%, ping p95 ≤7.6 ms. Fails only because there is no A01 inventory to compare against and **0 decks** are detected | Fit the AI-deck and positioning deck, finish A01, rerun with `--expect-decks` |
+| A04 | 2026-10-26 12:55 | firmware 2025.09.1, `cflib==0.1.34`; `hw-check --power-cycle-first --duration-s 120 --reconnects 3 --expect-decks bcAI,bcFlow2,bcMultiranger,bcZRanger2` | [a04-2026-10-26-full-stack-summary.json](a04-2026-10-26-full-stack-summary.json); telemetry in `data/bench/a04-2026-10-26-full-stack/` | **Pass.** 1201/1201 samples per block over 119.9 s, 0 resets, 0 connection losses, 0 gaps; 3/3 reconnects (4.1-4.3 s, same firmware and decks); link quality min 97.5% / mean 99.8%; ping p95 ≤8.2 ms; 3 decks, all boot self-tests OK. Inventory = owner-reported stack, pending A01 photos. Battery was charging over USB (4.09 to 4.11 V), so voltage is not a flight value | D01 sensor verification; A05 needs a JTAG programmer and firmware choice |
+| A04 (rerun) | 2026-10-26 13:45 | firmware 2026.08 (release 2026.10), same command and deck list | [a04-2026-10-26-fw2026.10-summary.json](a04-2026-10-26-fw2026.10-summary.json) | **Pass** on the updated firmware: 1201 samples per block, 0 resets/losses/gaps, 3/3 reconnects (3.7-3.9 s), link quality min 99.1%, ping p95 ≤6.8 ms, 3 decks with self-tests OK | — |
+| A03 (firmware) | 2026-10-26 13:40 | `cfloader flash firmware-cf2-2026.10.zip -w radio://0/80/2M` | [setup.md](../docs/setup.md) and session flash log | STM32 and nRF51 updated to 2026.08, AI-deck ESP32 updated to NanoCockpit 2026.10. First warm-boot attempt failed without writing; the second succeeded | Flash GAP8 with JTAG |
+| A05 | 2026-10-26 | ESP32 NanoCockpit 2026.10 | `aideck-nanocockpit` WiFi visible at full signal; `CPX External router initialized` | Not passed — GAP8 streamer not flashed (Olimex present, USB-B cable missing); no images yet | Flash the streamer, then save 100 frames with a printed arrow |
+| A02 | 2026-10-26 | — | Owner-reported mass 38 g | Partial — about 4 g under the 42 g recommended maximum; connector/obstruction checks and photo pending | Photos |
+| A01 | 2026-10-26 | — | [docs/hardware.md](../docs/hardware.md): software-observable items only | Not passed — photos and physical inspection missing; AI-deck and positioning deck absent | Physical inventory |
+
+Deck fault (afternoon): with both decks reported fitted, 6 remote reboots gave 0 detected decks. Four showed `Memory error: wrong header ID`; two showed no 1-wire device. The firmware stops enumerating at the first unreadable deck memory. Likely cause: intermittent 1-wire contact. Isolation procedure: [hardware.md](../docs/hardware.md#deck-detection-fault-2026-10-26). Evidence: `data/bench/a04-2026-10-26-decks/` (not versioned).
+
+Resolved 12:50: after reseating, 6/6 boots detect 3 decks (AI, Multi-ranger, Flow v2) with self-tests OK.
+
+Incident: the first contact stalled because the firmware did not answer memory-subsystem requests, over both radio and USB. A remote STM32 power cycle (motors off) fixed it, and it has not recurred in 8 connections. Details are in [setup.md](../docs/setup.md).
+
 ## Not checked, and why
 
 | Job | Software status | Missing acceptance evidence |
 | --- | --- | --- |
-| A01-A06, B01, B03, B08, B09, D01-D05, F05-F09, R01-R02 | None or not applicable | Physical hardware, flights, or real datasets |
+| A01-A06, B01, B03, B08, B09, D01-D05, F05-F09, R01-R02 | A03/A04 tooling done (see above) | Physical inventory, decks, flights, or real datasets |
 | B04 | Fit + held-out validation implemented (`calibrate`) | Real checkerboard images at stream resolution (B03) |
 | B05 | Detector and overlays work on rendered images | Representative recorded views of the printed target (B01) |
 | B10 | Report generator implemented | G1 dataset (B09) and gate decision |

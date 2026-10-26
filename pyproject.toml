@@ -15,6 +15,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest==8.4.2"]
+hardware = ["cflib==0.1.34"]
 
 [project.scripts]
 drone-ranging = "drone_ranging.cli:main"
