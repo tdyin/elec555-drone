@@ -5,8 +5,9 @@ import numpy as np
 import pytest
 from pupil_apriltags import Detector
 
+from drone_ranging.calibration import CheckerboardSpec, detect_checkerboard
 from drone_ranging.cli import main
-from drone_ranging.target import POINTS_PER_MM, tag36h11_cells, tag_pdf
+from drone_ranging.target import POINTS_PER_MM, checkerboard_pdf, tag36h11_cells, tag_pdf
 
 
 def _render(cells, cell_px=20, quiet_cells=2):
@@ -43,3 +44,35 @@ def test_rejects_bad_inputs_and_existing_output(tmp_path):
     assert main(["print-tag", "--output", str(path)]) == 0
     assert path.read_bytes() == tag_pdf()
     assert main(["print-tag", "--output", str(path)]) == 2
+
+
+def _black_rects(pdf, size_mm):
+    rects = [tuple(map(float, m)) for m in re.findall(rb"([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) re", pdf)]
+    return [r for r in rects if abs(r[2] - size_mm * POINTS_PER_MM) < 1e-3 and abs(r[3] - r[2]) < 1e-3]
+
+
+def test_checkerboard_pdf_geometry_matches_calibration_spec():
+    pdf = checkerboard_pdf(7, 5, 25.0, "letter")
+    assert b"/MediaBox [0 0 792.000 612.000]" in pdf
+    squares = _black_rects(pdf, 25.0)
+    assert len(squares) == 24
+    left, bottom = min(r[0] for r in squares), min(r[1] for r in squares)
+    scale = 4 / POINTS_PER_MM  # 4 px/mm
+    image = np.full((round(612 * scale), round(792 * scale)), 255, np.uint8)
+    height = image.shape[0]
+    for x, y, w, h in squares:
+        x0, y0 = round(x * scale), round(height - (y + h) * scale)
+        image[y0:y0 + round(h * scale), x0:x0 + round(w * scale)] = 0
+    corners = detect_checkerboard(image, CheckerboardSpec(7, 5, 0.025))
+    assert corners is not None and corners.shape[0] == 35
+    assert (left, bottom) > (0, 0)
+
+
+def test_checkerboard_cli_and_limits(tmp_path):
+    with pytest.raises(ValueError):
+        checkerboard_pdf(2, 5)
+    with pytest.raises(ValueError):
+        checkerboard_pdf(9, 7, 40.0)
+    path = tmp_path / "board.pdf"
+    assert main(["print-checkerboard", "--output", str(path)]) == 0
+    assert path.read_bytes() == checkerboard_pdf()

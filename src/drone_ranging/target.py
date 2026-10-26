@@ -48,6 +48,29 @@ def _ruler(x_mm: float, y_mm: float, length_mm: float, vertical: bool) -> list[s
     return ["0.15 w"] + ops + ["S"]
 
 
+def _pdf(ops: list[str], width_mm: float, height_mm: float) -> bytes:
+    content = "\n".join(ops).encode("ascii")
+    page_w, page_h = (f"{v * POINTS_PER_MM:.3f}" for v in (width_mm, height_mm))
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R /ViewerPreferences << /PrintScaling /None >> >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        (f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {page_w} {page_h}] "
+         f"/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>").encode(),
+        b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % number + body + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    out += b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
+    return bytes(out)
+
+
 def tag_pdf(tag_id: int = 0, size_mm: float = 100.0, paper: str = "letter") -> bytes:
     """One-page PDF with the tag's black square exactly ``size_mm`` wide, plus print-scale rulers."""
     if paper not in PAPER_MM:
@@ -87,26 +110,7 @@ def tag_pdf(tag_id: int = 0, size_mm: float = 100.0, paper: str = "letter") -> b
     ruler_x = left + size_mm + quiet + 5
     ops += [*_ruler(ruler_x, bottom, 100, vertical=True), _text(ruler_x - 2, bottom + 103, 8, "100 mm")]
     ops.append(_text(left - quiet, 12, 7, f"elec555-drone target.py  |  {paper}  |  cell {cell:g} mm"))
-    content = "\n".join(ops).encode("ascii")
-    page_w, page_h = (f"{v * POINTS_PER_MM:.3f}" for v in (width, height))
-    objects = [
-        b"<< /Type /Catalog /Pages 2 0 R /ViewerPreferences << /PrintScaling /None >> >>",
-        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        (f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {page_w} {page_h}] "
-         f"/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>").encode(),
-        b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream",
-        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-    ]
-    out = bytearray(b"%PDF-1.4\n")
-    offsets = []
-    for number, body in enumerate(objects, start=1):
-        offsets.append(len(out))
-        out += b"%d 0 obj\n" % number + body + b"\nendobj\n"
-    xref = len(out)
-    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
-    out += b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
-    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
-    return bytes(out)
+    return _pdf(ops, width, height)
 
 
 def write_tag_pdf(path: str | Path, tag_id: int = 0, size_mm: float = 100.0,
@@ -114,4 +118,47 @@ def write_tag_pdf(path: str | Path, tag_id: int = 0, size_mm: float = 100.0,
     path = Path(path)
     with path.open("xb") as stream:
         stream.write(tag_pdf(tag_id, size_mm, paper))
+    return path
+
+
+def checkerboard_pdf(columns: int = 7, rows: int = 5, square_mm: float = 25.0,
+                     paper: str = "letter") -> bytes:
+    """Landscape PDF of a checkerboard with ``columns`` x ``rows`` inner corners and exact square size."""
+    if paper not in PAPER_MM:
+        raise ValueError(f"paper must be one of {sorted(PAPER_MM)}")
+    if columns < 3 or rows < 3:
+        raise ValueError("Need at least 3x3 inner corners")
+    height, width = PAPER_MM[paper]
+    board_w, board_h = (columns + 1) * square_mm, (rows + 1) * square_mm
+    if board_w + 50 > width or board_h + 15 + 50 > height:
+        raise ValueError(f"A {columns}x{rows} board of {square_mm} mm squares does not fit on {paper}")
+    left = (width - board_w) / 2
+    bottom = height - 15 - board_h
+    black = [_rect(left + c * square_mm, bottom + (rows - r) * square_mm, square_mm, square_mm)
+             for r in range(rows + 1) for c in range(columns + 1) if (r + c) % 2 == 0]
+    ops = ["0 g", *black, "f"]
+    y = bottom - 10
+    lines = [
+        (11, f"Checkerboard: {columns} x {rows} inner corners ({columns + 1} x {rows + 1} squares), "
+             f"square {square_mm:g} mm"),
+        (9, "Print at 100% / Actual size. Glue flat to rigid board (foam board or glass); no bubbles or bends."),
+        (9, f"Measure across several squares with calipers and use the result: "
+            f"drone-ranging calibrate --columns {columns} --rows {rows} --square-m <measured>"),
+    ]
+    for size, line in lines:
+        ops.append(_text(left, y, size, line))
+        y -= 6
+    ruler_y = y - 6
+    ops += ["0 G", *_ruler(left, ruler_y, 100, vertical=False), _text(left + 102, ruler_y, 8, "100 mm")]
+    ruler_x = left + board_w + 8
+    ops += [*_ruler(ruler_x, bottom, 100, vertical=True), _text(ruler_x - 2, bottom + 103, 8, "100 mm")]
+    ops.append(_text(left, 8, 7, f"elec555-drone target.py  |  {paper} landscape  |  B03"))
+    return _pdf(ops, width, height)
+
+
+def write_checkerboard_pdf(path: str | Path, columns: int = 7, rows: int = 5,
+                           square_mm: float = 25.0, paper: str = "letter") -> Path:
+    path = Path(path)
+    with path.open("xb") as stream:
+        stream.write(checkerboard_pdf(columns, rows, square_mm, paper))
     return path

@@ -169,12 +169,24 @@ def main(argv: list[str] | None = None) -> int:
     tag.add_argument("--tag-id", type=int, default=0)
     tag.add_argument("--size-mm", type=float, default=100.0, help="Black square edge length")
     tag.add_argument("--paper", choices=["letter", "a4"], default="letter")
+    board = commands.add_parser("print-checkerboard",
+                                help="Write a printable checkerboard PDF for calibration (B03)")
+    board.add_argument("--output", type=Path, required=True, help="New PDF file")
+    board.add_argument("--columns", type=int, default=7, help="Inner corners per row")
+    board.add_argument("--rows", type=int, default=5, help="Inner corners per column")
+    board.add_argument("--square-mm", type=float, default=25.0)
+    board.add_argument("--paper", choices=["letter", "a4"], default="letter")
     args = parser.parse_args(argv)
     try:
         if args.command == "print-tag":
             from .target import write_tag_pdf
             path = write_tag_pdf(args.output, args.tag_id, args.size_mm, args.paper)
             print(f"Wrote {path.resolve()}; print at 100% and measure the black square before setting tag_size_m.")
+            return 0
+        if args.command == "print-checkerboard":
+            from .target import write_checkerboard_pdf
+            path = write_checkerboard_pdf(args.output, args.columns, args.rows, args.square_mm, args.paper)
+            print(f"Wrote {path.resolve()}; print at 100% and measure the squares before calibrating.")
             return 0
         if args.command == "hw-check":
             from .hardware.crazyflie_check import ConnectionStalled, run_bench_check

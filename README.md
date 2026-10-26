@@ -95,7 +95,7 @@ Record checkerboard views at the actual stream resolution (for example with `rec
   --output data/calibration/fit-01
 ```
 
-Counts are inner corners; the square size must be measured. Every 5th detected view is held out (or pass `--validation-ids`). Only a fit meeting the held-out RMS target (default ≤1 px) is written as `calibration.json`; otherwise `calibration.rejected.json` is written and the command exits 3. See `calibration_report.json` for per-view errors, edge residuals, and coverage.
+A matching board is in [docs/targets/checkerboard-7x5-25mm-letter.pdf](docs/targets/checkerboard-7x5-25mm-letter.pdf) (landscape; `print-checkerboard` makes other sizes). Counts are inner corners; the square size must be measured. Every 5th detected view is held out (or pass `--validation-ids`). Only a fit meeting the held-out RMS target (default ≤1 px) is written as `calibration.json`; otherwise `calibration.rejected.json` is written and the command exits 3. See `calibration_report.json` for per-view errors, edge residuals, and coverage.
 
 ## Simulate live processing
 
@@ -137,8 +137,8 @@ src/drone_ranging/
   config.py                  validated calibration/target configuration and hashes
   reporting.py               pooled and placement-level metrics
   synthetic.py               deterministic tag and checkerboard renderer
-  target.py                  printable vector tag36h11 PDF at exact size
-  cli.py                     demo, record-images, replay, calibrate, simulate-live, print-tag
+  target.py                  printable tag36h11 and checkerboard PDFs at exact size
+  cli.py                     demo, record-images, replay, calibrate, simulate-live, print-tag, print-checkerboard
 configs/                     examples; calibration is synthetic, mount is unverified
 tests/                       geometry, detector, recording, calibration, live, control, CLI
 data/{calibration,bench,flights}/  local data, excluded from version control
