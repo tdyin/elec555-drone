@@ -7,6 +7,7 @@ from pupil_apriltags import Detector
 
 from drone_ranging.calibration import CheckerboardSpec, detect_checkerboard
 from drone_ranging.cli import main
+from drone_ranging.perception.detector import release_detector
 from drone_ranging.target import POINTS_PER_MM, checkerboard_pdf, tag36h11_cells, tag_pdf
 
 
@@ -20,7 +21,11 @@ def test_cells_decode_as_requested_id(tag_id):
     cells = tag36h11_cells(tag_id)
     assert cells.shape == (8, 8)
     assert cells[0].all() and cells[-1].all() and cells[:, 0].all() and cells[:, -1].all()
-    detections = Detector(families="tag36h11").detect(_render(cells))
+    detector = Detector(families="tag36h11")
+    try:
+        detections = detector.detect(_render(cells))
+    finally:
+        release_detector(detector)
     assert [(d.tag_id, d.hamming) for d in detections] == [(tag_id, 0)]
 
 

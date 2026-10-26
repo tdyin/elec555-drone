@@ -1,11 +1,12 @@
 from dataclasses import replace
+import gc
 
 import cv2
 import numpy as np
 import pytest
 
 from drone_ranging.acquisition.recording import Frame, FrameMetadata
-from drone_ranging.perception.detector import AprilTagDetector, Detection
+from drone_ranging.perception.detector import AprilTagDetector, Detection, release_detector
 from drone_ranging.perception.geometry import Pose
 from drone_ranging.perception.pipeline import RangingPipeline, overlay
 from drone_ranging.synthetic import render_tag
@@ -119,3 +120,13 @@ def test_replay_provenance_is_not_live_freshness(calibration, config, blank):
     assert result['metadata']['receive_timestamp_ns'] == 1
     assert result['calibration_id'] == calibration.config_id
     assert overlay(blank, result['estimate']).shape == (320, 320, 3)
+
+
+def test_detector_cleanup_survives_repeated_create_and_destroy(calibration, config):
+    # pupil-apriltags frees tag families before destroying the detector (use-after-free);
+    # AprilTagDetector detaches them first. Churn many detectors to exercise that path.
+    image = render_tag(calibration, config, (0, 0, .5))
+    release_detector(None)
+    for _ in range(50):
+        assert len(AprilTagDetector(config).detect(image)) == 1
+        gc.collect()
