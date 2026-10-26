@@ -2,6 +2,8 @@
 
 An offline Python pipeline for the Crazyflie/AI-deck project. It records grayscale images with metadata, detects `tag36h11` using AprilTag 3, estimates calibrated depth and range, and saves overlays and placement-level error reports. It also fits checkerboard camera calibrations with held-out validation, simulates latest-frame live processing, and contains pure (I/O-free) flight supervision and distance-control logic. No drone is needed to run the demo or tests.
 
+Progress and bench history: [development log](reports/development-log.md) and [per-job acceptance evidence](reports/job-log.md).
+
 ## Run it now
 
 The project-local `.venv` is already installed in this workspace:

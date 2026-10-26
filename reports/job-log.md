@@ -2,9 +2,11 @@
 
 Format from [DEVELOPMENT_PLAN §6](../docs/DEVELOPMENT_PLAN.md): job ID / date / config or revision / evidence / result / next action.
 
-Software-only jobs are checked off when their acceptance test is met by software evidence. Their hardware-dependent prerequisites are still open. Each must be repeated once real data exists, as the plan's dependency columns state. No hardware job is checked off.
+Software-only jobs are checked off when their acceptance test is met by software evidence. Their hardware-dependent prerequisites are still open. Each must be repeated once real data exists, as the plan's dependency columns state. A04 is checked off on real bench evidence; no flight gate has passed. See the [development log](development-log.md) for the chronological narrative through 2026-10-26.
 
 Revision: working tree on top of `0ea07b2` (second session, uncommitted at time of logging). Environment: Linux x86_64, Python 3.13.9, packages per `requirements-lock.txt`. Full suite: `.venv/bin/python -m pytest -q` → 149 passed.
+
+Subsequent checkpoints: software committed as `4c7364c`, hardware tooling/evidence as `711ba23`; both pushed to `origin/main` on 2026-10-26. Latest validation at that checkpoint: **155 tests passed**, with no broken requirements. The rows below preserve the earlier experiments as well as later acceptance results.
 
 | Job | Date | Config / revision | Evidence | Result | Next action |
 | --- | --- | --- | --- | --- | --- |
@@ -26,7 +28,7 @@ Revision: working tree on top of `0ea07b2` (second session, uncommitted at time 
 | A03 (firmware) | 2026-10-26 13:40 | `cfloader flash firmware-cf2-2026.10.zip -w radio://0/80/2M` | [setup.md](../docs/setup.md) and session flash log | STM32 and nRF51 updated to 2026.08, AI-deck ESP32 updated to NanoCockpit 2026.10. First warm-boot attempt failed without writing; the second succeeded | Flash GAP8 with JTAG |
 | A05 | 2026-10-26 | ESP32 NanoCockpit 2026.10 | `aideck-nanocockpit` WiFi visible at full signal; `CPX External router initialized` | Not passed — GAP8 streamer not flashed (Olimex present, USB-B cable missing); no images yet | Flash the streamer, then save 100 frames with a printed arrow |
 | A02 | 2026-10-26 | — | Owner-reported mass 38 g | Partial — about 4 g under the 42 g recommended maximum; connector/obstruction checks and photo pending | Photos |
-| A01 | 2026-10-26 | — | [docs/hardware.md](../docs/hardware.md): software-observable items only | Not passed — photos and physical inspection missing; AI-deck and positioning deck absent | Physical inventory |
+| A01 | 2026-10-26 | — | [docs/hardware.md](../docs/hardware.md): software-observable items and owner reports | Not passed — photos and physical inspection missing; AI-deck, Multi-ranger, and Flow deck v2 now detected | Physical inventory |
 
 Deck fault (afternoon): with both decks reported fitted, 6 remote reboots gave 0 detected decks. Four showed `Memory error: wrong header ID`; two showed no 1-wire device. The firmware stops enumerating at the first unreadable deck memory. Likely cause: intermittent 1-wire contact. Isolation procedure: [hardware.md](../docs/hardware.md#deck-detection-fault-2026-10-26). Evidence: `data/bench/a04-2026-10-26-decks/` (not versioned).
 
@@ -38,7 +40,7 @@ Incident: the first contact stalled because the firmware did not answer memory-s
 
 | Job | Software status | Missing acceptance evidence |
 | --- | --- | --- |
-| A01-A06, B01, B03, B08, B09, D01-D05, F05-F09, R01-R02 | A03/A04 tooling done (see above) | Physical inventory, decks, flights, or real datasets |
+| A01-A03, A05-A06, B01, B03, B08, B09, D01-D05, F05-F09, R01-R02 | A03 tooling partially established; A04 passed (see above) | Physical inspection, GAP8 setup, camera acquisition, flights, or real datasets |
 | B04 | Fit + held-out validation implemented (`calibrate`) | Real checkerboard images at stream resolution (B03) |
 | B05 | Detector and overlays work on rendered images | Representative recorded views of the printed target (B01) |
 | B10 | Report generator implemented | G1 dataset (B09) and gate decision |
