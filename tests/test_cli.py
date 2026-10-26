@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -59,3 +60,18 @@ def test_corrupt_frame_keeps_output_marked_incomplete(tmp_path):
                  '--config', str(root / 'ranging.json'), '--output', str(output)]) == 2
     assert (output / 'INCOMPLETE').exists()
     assert not (output / 'summary.json').exists()
+
+
+def test_simulate_live_skips_frames_with_slow_detector(tmp_path, capsys):
+    root = create_demo(tmp_path / "demo", 12)
+    log = tmp_path / "status.jsonl"
+    assert main(["simulate-live", str(root / "recording"), "--calibration", str(root / "calibration.json"),
+                 "--config", str(root / "ranging.json"), "--fps", "100", "--duration-s", "1",
+                 "--detector-delay-ms", "50", "--assumed-receive-delay-ms", "20",
+                 "--log", str(log)]) == 0
+    summary = json.loads(capsys.readouterr().out.strip().splitlines()[-2])
+    assert summary["max_pending_frames"] <= 1 and summary["control_eligible"] is False
+    assert summary["overwritten"] > summary["processed"]
+    assert log.read_text().count("\n") >= 1
+    assert main(["simulate-live", str(root / "recording"), "--calibration", str(root / "calibration.json"),
+                 "--config", str(root / "ranging.json"), "--duration-s", "0.3", "--log", str(log)]) == 2

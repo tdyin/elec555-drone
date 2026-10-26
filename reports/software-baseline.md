@@ -6,7 +6,7 @@ Implemented package version: **0.1.0**. Tested on macOS arm64 with Python 3.12.1
 
 | Check | Result |
 | --- | --- |
-| `.venv/bin/python -m pytest -q` | **95 passed** |
+| `.venv/bin/python -m pytest -q` | **95 passed** (first session); **149 passed** after the second session on Linux x86_64, Python 3.13.9, same pinned packages |
 | `.venv/bin/python -m pip check` | No broken requirements |
 | Build wheel with `pip wheel --no-deps --no-build-isolation` | Successful |
 | 300-frame recording round-trip | Pixel values, dimensions, timestamps, source encoding, settings, drop counts, and references preserved |
@@ -48,5 +48,11 @@ These are ideal rendered scenes repeated for pipeline testing, not measured dron
 | B07 | Rejection gates and null invalid outputs implemented and tested | Threshold sensitivity and operating-envelope validation |
 | B10 | Placement metrics and availability summaries implemented and tested | Independently surveyed G1 dataset and actual gate decision |
 | C03 | Replayable estimate logs implemented | Live timing/failure injection, stale/frozen frames, and reconnect behavior |
+| B04 (fit) | `calibrate`: checkerboard detection, training-only fit, held-out RMS, edge residuals, coverage, rejected-fit handling; synthetic 324×244 views recover fx/fy within 1% and held-out RMS <0.5 px | B03 real captures and held-out validation on the AI-deck stream |
+| C01 | Latest-frame slot, drop-counting recorder queue, age policy (clock mapping or measured receive bound; otherwise stale), live worker and status line, `simulate-live`. A 50 ms detector at ~500 frames/s never queues more than one frame. At 30 fps with an 80 ms detector for 3 s: 90 received, 37 processed, 53 skipped | 30 s run on real stream; C02 measured age bound |
+| F01 (type) | `CameraMount` validates rotations, requires a horizontal optical axis, refuses unverified mounts; nominal mount config is unverified | Props-off measurement and sign check |
+| F02 | Pure P controller: deadband, speed, acceleration, displacement budget, envelope/bearing/age rejection with immediate stop; closed-loop replay settles without overshoot | Bench/replay tuning of gain and acceleration |
+| F03 | Supervisor state machine with abort, health faults, operator-enabled TRACK after 0.5 s freshness, vision-loss hold then land after 1 s, no auto-resume | Hardware fault tests F05-F07 |
+| F04 (mock) | Coordinator drives supervisor + controller into a mock sink; detector-stall replay holds then lands; unverified mount never tracks | Props-off hardware integration and radio adapter |
 
-No hardware or flight gate has passed. Next software work should implement checkerboard calibration fitting and a tested decoder for the actual AI-deck stream once its firmware/format is known. Physical acquisition and real-camera calibration remain the next integration prerequisites.
+No hardware or flight gate has passed, Only the software-only jobs B02, B06, B07, C01, F02, and F03 are checked off; see [job-log.md](job-log.md). Next software work is a tested decoder for the actual AI-deck stream once its firmware/format is known, then a radio command adapter for the single chosen command path (D02). Physical acquisition and real-camera calibration remain the next integration prerequisites.

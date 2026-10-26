@@ -46,6 +46,37 @@ def render_tag(calibration: Calibration, config: RangingConfig,
     return cv2.resize(image, (calibration.width, calibration.height), interpolation=cv2.INTER_AREA)
 
 
+def render_checkerboard(calibration: Calibration, columns: int, rows: int, square_m: float,
+                        rotation_vector: np.ndarray, translation: np.ndarray,
+                        background: int = 128) -> np.ndarray:
+    """Pinhole render of a checkerboard with a one-square white border.
+
+    Inner corner (i, j) is at board coordinates (i * square_m, j * square_m, 0),
+    matching ``CheckerboardSpec.object_points`` ordering.
+    """
+    if np.any(calibration.coefficients != 0):
+        raise ValueError("Synthetic raster renderer supports zero distortion only")
+    ppsq, scale = 24, 4
+    squares_x, squares_y = columns + 3, rows + 3  # board squares plus white border
+    raster = np.full((squares_y * ppsq, squares_x * ppsq), 255, np.uint8)
+    for j in range(rows + 1):
+        for i in range(columns + 1):
+            if (i + j) % 2 == 0:
+                raster[(j + 1) * ppsq:(j + 2) * ppsq, (i + 1) * ppsq:(i + 2) * ppsq] = 0
+    high = calibration.scaled(calibration.width * scale, calibration.height * scale)
+    # Raster pixel edge (k * ppsq - 0.5) lies at board coordinate (k - 2) * square_m.
+    extent = np.array([[0, 0], [squares_x, 0], [squares_x, squares_y], [0, squares_y]], np.float64)
+    board = np.zeros((4, 3))
+    board[:, :2] = (extent - 2) * square_m
+    pixels, _ = cv2.projectPoints(board, np.asarray(rotation_vector, np.float64),
+                                  np.asarray(translation, np.float64), high.matrix, high.coefficients)
+    source = (extent * ppsq - 0.5).astype(np.float32)
+    transform = cv2.getPerspectiveTransform(source, pixels.reshape(4, 2).astype(np.float32))
+    image = cv2.warpPerspective(raster, transform, (high.width, high.height),
+                                flags=cv2.INTER_NEAREST, borderValue=background)
+    return cv2.resize(image, (calibration.width, calibration.height), interpolation=cv2.INTER_AREA)
+
+
 def create_demo(directory: str | Path, frames: int = 300) -> Path:
     if type(frames) is not int or frames < 6:
         raise ValueError("Demo needs at least six frames")

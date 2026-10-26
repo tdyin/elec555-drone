@@ -10,10 +10,13 @@ import time
 import cv2
 
 from .acquisition.recording import FrameMetadata, Recording, RecordingWriter
+from .calibration import (CalibrationResult, CalibrationView, CheckerboardSpec,
+                          detect_checkerboard, fit_calibration, sharpness, split_validation)
 from .config import Calibration, RangingConfig
 from .jsonio import dumps, read_json, write_json
 from .perception.pipeline import RangingPipeline, overlay
 from .reporting import summarize
+from .simulate import simulate_live
 from .synthetic import create_demo
 
 
@@ -51,6 +54,45 @@ def replay(recording_path: Path, calibration_path: Path, config_path: Path,
     return summary
 
 
+def calibrate(recording_path: Path, spec: CheckerboardSpec, output: Path, *,
+              validation_every: int = 5, validation_ids: list[int] | None = None,
+              min_training: int = 20, min_validation: int = 5,
+              max_validation_rms_px: float = 1.0) -> CalibrationResult:
+    recording = Recording(recording_path)
+    output.mkdir(parents=True, exist_ok=False)
+    incomplete = output / "INCOMPLETE"
+    incomplete.write_text("Calibration has not finished; do not use partial results.\n")
+    views, undetected, size = [], [], None
+    for frame in recording:
+        shape = frame.image.shape
+        if size is None:
+            size = shape
+        elif shape != size:
+            raise ValueError("All calibration frames must have identical dimensions")
+        corners = detect_checkerboard(frame.image, spec)
+        if corners is None:
+            undetected.append(frame.metadata.frame_id)
+        else:
+            views.append(CalibrationView(frame.metadata.frame_id, corners, sharpness(frame.image)))
+    if size is None:
+        raise ValueError("Recording contains no frames")
+    if validation_ids is None:
+        validation_ids = split_validation([v.view_id for v in views], validation_every)
+    source = f"recording frames_sha256 {recording.manifest['frames_sha256']}"
+    result = fit_calibration(views, spec, size[1], size[0], validation_ids, source=source,
+                             min_training=min_training, min_validation=min_validation,
+                             max_validation_rms_px=max_validation_rms_px)
+    report = {**result.report, "recording": recording.manifest,
+              "frames_total": len(recording), "undetected_frame_ids": undetected,
+              "calibration_id": result.calibration.config_id,
+              "versions": {p: version(p) for p in ("elec555-drone", "numpy", "opencv-python-headless")}}
+    write_json(output / "calibration_report.json", report)
+    name = "calibration.json" if result.accepted else "calibration.rejected.json"
+    write_json(output / name, asdict(result.calibration))
+    incomplete.unlink()
+    return result
+
+
 def import_images(images: Path, output: Path, fps: float, settings: dict) -> int:
     if not 0 < fps < float("inf"):
         raise ValueError("fps must be finite and positive")
@@ -72,7 +114,7 @@ def import_images(images: Path, output: Path, fps: float, settings: dict) -> int
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Offline AprilTag recording and ranging; no flight control")
+    parser = argparse.ArgumentParser(description="AprilTag recording, calibration, and ranging; no flight I/O")
     commands = parser.add_subparsers(dest="command", required=True)
     demo = commands.add_parser("demo", help="Generate synthetic images, run the real detector, and save results")
     demo.add_argument("--output", type=Path, required=True, help="New directory")
@@ -88,8 +130,66 @@ def main(argv: list[str] | None = None) -> int:
     record.add_argument("--output", type=Path, required=True)
     record.add_argument("--fps", type=float, default=20)
     record.add_argument("--settings", type=Path, help="JSON object with camera settings")
+    cal = commands.add_parser("calibrate", help="Fit checkerboard intrinsics with held-out validation (B04)")
+    cal.add_argument("recording", type=Path)
+    cal.add_argument("--columns", type=int, required=True, help="Inner corners per row")
+    cal.add_argument("--rows", type=int, required=True, help="Inner corners per column")
+    cal.add_argument("--square-m", type=float, required=True, help="Measured square spacing")
+    cal.add_argument("--square-uncertainty-m", type=float)
+    cal.add_argument("--output", type=Path, required=True, help="New directory")
+    group = cal.add_mutually_exclusive_group()
+    group.add_argument("--validation-every", type=int, default=5)
+    group.add_argument("--validation-ids", help="Comma-separated frame IDs to hold out")
+    cal.add_argument("--min-training", type=int, default=20)
+    cal.add_argument("--min-validation", type=int, default=5)
+    cal.add_argument("--max-validation-rms-px", type=float, default=1.0)
+    live = commands.add_parser("simulate-live",
+                               help="Stream a recording through latest-frame processing (C01 simulation)")
+    live.add_argument("recording", type=Path)
+    live.add_argument("--calibration", type=Path, required=True)
+    live.add_argument("--config", type=Path, required=True)
+    live.add_argument("--fps", type=float, default=20)
+    live.add_argument("--duration-s", type=float, default=30)
+    live.add_argument("--detector-delay-ms", type=float, default=0)
+    live.add_argument("--assumed-receive-delay-ms", type=float,
+                      help="ASSUMED capture-to-receive bound; omit to treat age as unknown (stale)")
+    live.add_argument("--log", type=Path, help="New JSONL status log")
     args = parser.parse_args(argv)
     try:
+        if args.command == "calibrate":
+            ids = None
+            if args.validation_ids:
+                ids = [int(part) for part in args.validation_ids.split(",") if part.strip()]
+            spec = CheckerboardSpec(args.columns, args.rows, args.square_m, args.square_uncertainty_m)
+            result = calibrate(args.recording, spec, args.output,
+                               validation_every=args.validation_every, validation_ids=ids,
+                               min_training=args.min_training, min_validation=args.min_validation,
+                               max_validation_rms_px=args.max_validation_rms_px)
+            report = result.report
+            print(f"Fitted {len(report['training_view_ids'])} training / "
+                  f"{len(report['validation_view_ids'])} held-out views; "
+                  f"held-out RMS {report['validation_rms_px']} px.")
+            for warning in report["warnings"]:
+                print(f"warning: {warning}")
+            if not result.accepted:
+                print("Calibration REJECTED; wrote calibration.rejected.json", file=sys.stderr)
+                return 3
+            print(f"Calibration: {(args.output / 'calibration.json').resolve()}")
+            return 0
+        if args.command == "simulate-live":
+            delay = None if args.assumed_receive_delay_ms is None else args.assumed_receive_delay_ms / 1e3
+            log = args.log.open("x") if args.log else None
+            try:
+                summary = simulate_live(args.recording, args.calibration, args.config, fps=args.fps,
+                                        duration_s=args.duration_s,
+                                        detector_delay_s=args.detector_delay_ms / 1e3,
+                                        assumed_receive_delay_s=delay, out=sys.stdout, log=log)
+            finally:
+                if log:
+                    log.close()
+            print(dumps(summary))
+            print("Simulation only: not latency evidence and not control eligible.")
+            return 0
         if args.command == "demo":
             root = create_demo(args.output, args.frames)
             summary = replay(root / "recording", root / "calibration.json", root / "ranging.json",

@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "setpoint_m": 0.75,
+  "kp_per_s": 0.5,
+  "deadband_m": 0.05,
+  "max_speed_mps": 0.1,
+  "max_accel_mps2": 0.2,
+  "max_displacement_m": 0.2,
+  "min_depth_m": 0.5,
+  "max_depth_m": 1.0,
+  "max_bearing_deg": 10.0,
+  "max_age_s": 0.25,
+  "command_period_s": 0.1,
+  "vision_loss_land_s": 1.0,
+  "reacquire_s": 0.5,
+  "provenance": "DEVELOPMENT_PLAN section 3 initial limits; kp, acceleration, envelope, and bearing are UNTUNED placeholders pending bench/replay checks"
+}

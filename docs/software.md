@@ -88,12 +88,52 @@ Availability rates use all recorded frames as denominator. Frames dropped before
 
 The summary does not automatically claim G1 passes. Independent placements, reference uncertainty, lighting, target dimensions, and correct camera settings must first be verified. A synthetic scene repeated 50 times is one rendered case, not 50 experimental replicates.
 
+## Checkerboard calibration (B04 software)
+
+```bash
+.venv/bin/drone-ranging calibrate data/calibration/session-01 \
+  --columns 7 --rows 5 --square-m 0.0251 --square-uncertainty-m 0.0002 \
+  --output data/calibration/fit-01
+```
+
+`--columns`/`--rows` count **inner** corners; `--square-m` is the measured spacing. Every frame of the recording is searched with OpenCV's sector-based detector; frames without a full board are listed in `undetected_frame_ids`. Every 5th detected view (sorted by frame ID) is held out unless `--validation-ids` names them explicitly. The fit (`k1 k2 p1 p2 k3` model) uses training views only; each held-out board pose is then re-estimated with the fitted intrinsics and its Euclidean per-corner RMS reported. Held-out RMS checks model consistency; it is not an independent ranging accuracy measurement.
+
+Defaults require ≥20 training and ≥5 held-out views and held-out RMS ≤1 px. The report contains per-view errors and sharpness, center/edge residual RMS (edge = radius ≥0.6 of half-diagonal), 3×3 training coverage counts, warnings, the recording manifest, and package versions. A fit that misses the target is written only as `calibration.rejected.json` and the command exits 3. Insufficient views or malformed data fail without a calibration file.
+
+## Live latest-frame processing (C01 software)
+
+`acquisition/latest.py` provides `LatestFrameSlot`, a single-slot mailbox: a new frame replaces any unprocessed one and increments `overwritten`. Live processing therefore never builds a queue. `DropCountingQueue` is a separate bounded, non-blocking FIFO for recording that counts drops.
+
+`perception/live.py` defines measurement age as an upper bound on time since capture:
+
+| Basis | Requires | Age |
+| --- | --- | --- |
+| `mapped_capture_clock` | `ClockMapping` for the frame's named capture clock | `now − (capture + offset) + uncertainty` |
+| `receive_plus_bound` | host-monotonic receive time and a **measured** `receive_delay_bound_ns` (C02) | `now − receive + bound` |
+| `unknown` / `clock_error` | neither, or a timestamp in the future | none; classified stale |
+
+`classify` returns `stale` whenever age is unknown or exceeds `max_age_ns` (250 ms default), even for a valid estimate; otherwise `valid` or `invalid`. `LiveRangingWorker` processes only the newest frame, converts detector exceptions into `processing_exception` invalid results, and never lets an older or repeated frame ID replace a newer result. `LiveStatus` hides depth/range unless the state is `valid`; `format_status` renders a one-line display.
+
+`drone-ranging simulate-live` streams a finalized recording through the slot and worker at `--fps`, optionally slowing detection with `--detector-delay-ms`. Frames are re-stamped at injection with unknown capture time; without `--assumed-receive-delay-ms` everything is stale by design. Its output is labeled `simulated_live`, `control_eligible: false`, and is not latency evidence.
+
+## Flight control logic (F02-F04 software, no I/O)
+
+The `control` package contains pure logic only. There is no radio adapter or motor command path.
+
+- `controller.ControlLimits` loads `configs/control.json`. Validation enforces the plan's initial caps (≤0.10 m/s, ≤0.20 m commanded displacement, ≤250 ms age) and a setpoint inside the depth envelope. Gain, acceleration, envelope, and bearing values are untuned placeholders.
+- `controller.step` is a proportional, deadbanded, no-integral controller. `velocity_mps` is along the optical axis, positive toward the target. It applies speed, acceleration, and commanded-displacement-budget limits in that order and reports which limits acted. Invalid, unknown-age, stale, out-of-envelope, or off-axis (bearing) measurements, and bad periods, zero translation immediately without a ramp.
+- `mounting.CameraMount` holds the `body_from_camera` rotation (body: +x forward, +y left, +z up). It rejects non-rotations, requires the optical axis within 5° of one horizontal body axis, and refuses to produce velocity unless `verified` is true. `configs/mount.nominal.json` is a nominal, **unverified** forward mount; F01 must measure it.
+- `supervisor.Supervisor` implements DISARMED → READY → TAKEOFF → HOLD → TRACK → LAND → DISARMED plus ABORT. Abort overrides everything and needs landed status plus explicit disarm to clear. Link, positioning, battery, or boundary faults while airborne request LAND. TRACK requires a one-shot operator enable after ≥`reacquire_s` of continuously acceptable measurements. Losing the measurement in TRACK switches to HOLD immediately. From then on HOLD stays vision-supervised for the flight: any unacceptable tick starts the `vision_loss_land_s` timer, only `reacquire_s` of continuously acceptable measurements cancels it (no auto-resume), and expiry requests LAND. The operator can disengage vision supervision only while the measurement is acceptable. Observation-only hovers that never entered TRACK do not land on target loss.
+- `coordinator.FlightCoordinator` combines both at its own command cadence and sends `FlightCommand`s to a sink (`MockCommandSink` for tests). It returns a control record with frame ID, measurement age, state transition, health, operator input, requested and bounded velocity, limits, and commanded displacement. An unverified mount keeps it out of TRACK.
+
+A host-side LAND after `link_lost` cannot reach the vehicle; installed firmware timeout behavior must be measured separately (F06).
+
 ## Deliberately unfinished integration
 
 - Real AI-deck framing/transport, reconnect, and live timestamps need a captured stream and verified firmware choice.
-- Checkerboard acquisition, calibration fitting, and held-out real-image validation are still pending; configuration loading/scaling is implemented.
-- Capture-to-host clock mapping, age bounds, stale/frozen-frame detection, pacing, and latest-frame scheduling are not implemented. Historical replay timestamps are preserved as data only. A repeated image may be a stationary scene; pixel equality alone is not proof of a frozen camera.
-- There is no flight state machine, controller, radio adapter, or motor command path.
+- Real checkerboard captures and their held-out validation (B03/B04 acceptance) need the actual camera.
+- Capture-to-host clock mapping and receive-delay bounds must be measured (C02); the age policy only consumes them. Frozen-frame detection is not implemented. A repeated image may be a stationary scene; pixel equality alone is not proof of a frozen camera.
+- There is no radio adapter, firmware command path, or telemetry ingestion. Controller gains and acceleration limits are untuned; the camera mount is unmeasured.
 - The renderer uses a pinhole camera, a perfect planar print, supersampling, and no sensor noise/motion blur. Distortion is exercised separately with exact projected-corner tests, not the raster renderer.
 - Reports currently retain per-frame results in memory, and the reader loads the JSONL index. This is suitable for short bench recordings, not unbounded live operation.
 

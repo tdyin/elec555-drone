@@ -1,7 +1,7 @@
 # Crazyflie visual ranging and flight development plan
 
 Date: 2026-10-25  
-Status: offline ranging software baseline implemented and tested on 2026-10-25; all hardware and flight acceptance remains pending. See [software baseline evidence](reports/software-baseline.md).
+Status: offline ranging, calibration-fitting, live-scheduling, and control-logic software implemented and tested on 2026-10-25; all hardware and flight acceptance remains pending. See [software baseline evidence](reports/software-baseline.md).
 
 ## 1. Outcome
 
@@ -73,7 +73,7 @@ Bitcraze documents different timeout behavior for low-level and high-level comma
 
 ## 4. Small, testable jobs
 
-All boxes start unchecked. **Owner: Tongda Yin unless stated otherwise.** Estimates are focused work hours, excluding procurement, charging, environment repair, and waiting for lab access. Split a job further if it cannot finish in one working session. A job is done only when its acceptance evidence is saved.
+Checked boxes (B02, B06, B07, C01, F02, F03) are software-only jobs whose acceptance test passed on 2026-10-26; evidence is in [the job log](../reports/job-log.md). Their hardware-dependent prerequisites remain open, so repeat them on real data when those land. **Owner: Tongda Yin unless stated otherwise.** Estimates are focused work hours, excluding procurement, charging, environment repair, and waiting for lab access. Split a job further if it cannot finish in one working session. A job is done only when its acceptance evidence is saved.
 
 ### A. Establish a working hardware baseline
 
@@ -95,12 +95,12 @@ The current official AI-deck setup describes a JTAG programmer and an Ubuntu-bas
 | Done | ID | Job / deliverable | Depends on | Hours | Acceptance test |
 | --- | --- | --- | --- | --- | --- |
 | [ ] | B01 | Print and rigidly mount one matte `tag36h11` target; record ID and measured detection-corner side length in meters | A01 | 1 | Verify print scaling with ruler/calipers in both axes; record measurement uncertainty and photograph; start near 10 cm, enlarge if measured pixel footprint is inadequate |
-| [ ] | B02 | Implement frame recording and replay with metadata | A06 | 3 | Save and replay 300 frames; IDs, dimensions, encoding, timestamps, settings, and drop counts survive; truncated input is rejected rather than misdecoded |
+| [x] | B02 | Implement frame recording and replay with metadata | A06 | 3 | Save and replay 300 frames; IDs, dimensions, encoding, timestamps, settings, and drop counts survive; truncated input is rejected rather than misdecoded |
 | [ ] | B03 | Collect camera calibration images at the actual stream resolution | B02 | 2 | At least 25 sharp varied checkerboard views covering center/edges and tilt; reserve at least 5 separate views for validation; record measured square spacing |
 | [ ] | B04 | Fit and save intrinsics/distortion with held-out validation | B03 | 2 | Held-out RMS reprojection error target ≤1 px; inspect residuals near edges; save per-view errors, calibration image IDs, dimensions, and settings; investigate failures before use |
 | [ ] | B05 | Implement AprilTag detection and corner overlays | B01, B02 | 2 | Correct ID and consistent corner order on representative recorded views; wrong-ID and no-tag images produce no usable target; save overlays |
-| [ ] | B06 | Implement front-facing width depth and planar pose depth | B04, B05 | 3 | Synthetic known poses recover depth within 1% without image noise; off-center and yawed fixtures check corner ordering, meters, and separate depth/range outputs; resize test preserves depth within numerical tolerance |
-| [ ] | B07 | Add explicit validity and rejection reasons | B06 | 2 | Fixtures reject clipped tags, wrong ID, negative/nonfinite depth, tiny footprint, poor reprojection, and ambiguous pose; invalid measurements never reuse an old depth as fresh |
+| [x] | B06 | Implement front-facing width depth and planar pose depth | B04, B05 | 3 | Synthetic known poses recover depth within 1% without image noise; off-center and yawed fixtures check corner ordering, meters, and separate depth/range outputs; resize test preserves depth within numerical tolerance |
+| [x] | B07 | Add explicit validity and rejection reasons | B06 | 2 | Fixtures reject clipped tags, wrong ID, negative/nonfinite depth, tiny footprint, poor reprojection, and ambiguous pose; invalid measurements never reuse an old depth as fresh |
 | [ ] | B08 | Build an independent stationary distance fixture | B01, B04 | 2 | Mark camera-reference positions at 0.5/0.75/1.0 m; document optical-center offset, board alignment, and uncertainty; target reference uncertainty ≤1 cm or disclose and improve it |
 | [ ] | B09 | Capture the compact G1 validation dataset | B07, B08 | 2 | Nine placements ×100 frames, with target/camera repositioned between replicates; settings and references logged; keep all failed frames |
 | [ ] | B10 | Generate accuracy and availability report | B09 | 2 | Report placement MAE, bias, p95 error, valid rate, and rejection counts; G1 passes or a specific failed condition blocks progression; zero-valid placements show unavailable error, not zero |
@@ -113,7 +113,7 @@ For B07, the report's 16 px footprint, 2 px reprojection RMS, and 0.25 px candid
 
 | Done | ID | Job / deliverable | Depends on | Hours | Acceptance test |
 | --- | --- | --- | --- | --- | --- |
-| [ ] | C01 | Implement latest-frame scheduling and a live status display | B07 | 2 | Artificially slow detection for 30 s; processing skips old frames instead of growing an unbounded queue; display distinguishes valid, invalid, and stale |
+| [x] | C01 | Implement latest-frame scheduling and a live status display | B07 | 2 | Artificially slow detection for 30 s; processing skips old frames instead of growing an unbounded queue; display distinguishes valid, invalid, and stale |
 | [ ] | C02 | Measure capture-to-use latency and clock mapping | C01 | 3 | Use a visible timed change plus synchronized instrumentation/video to bound stream delay; log receive, processing, and use times separately; report p50/p95/max age and uncertainty |
 | [ ] | C03 | Implement replayable logs and failure injection | C02 | 2 | Replay tag loss, frozen frames, out-of-order frames, delay, and disconnect; stale/frozen data never appears newly valid; reconnect does not auto-enable motion |
 | [ ] | C04 | Freeze a validated camera/perception configuration | B10, C03 | 2 | Ten-minute bench run meets the G3 rate/age targets; record CPU load, memory, drops, calibration hash, and settings; failed latency gate keeps control disabled |
@@ -139,8 +139,8 @@ Flow-based positioning depends on observable floor texture and appropriate geome
 | Done | ID | Job / deliverable | Depends on | Hours | Acceptance test |
 | --- | --- | --- | --- | --- | --- |
 | [ ] | F01 | Measure camera-to-body transform and verify motion sign | B06, D02 | 2 | Props-off fixture tests moving the camera toward/away from target predict the correct body-axis command; rotated/misaligned camera configuration fails validation |
-| [ ] | F02 | Implement distance controller as a pure, replayable function | F01, C03 | 2 | Tests cover too near/far, deadband, velocity/acceleration bounds, displacement budget, invalid estimates, and no motion outside the calibrated envelope |
-| [ ] | F03 | Implement flight states and measurement-age supervision | F02, D02 | 3 | Tests cover DISARMED → READY → TAKEOFF → HOLD → TRACK → LAND → DISARMED, plus fault/abort exits; no transition to TRACK without operator enable and healthy prerequisites |
+| [x] | F02 | Implement distance controller as a pure, replayable function | F01, C03 | 2 | Tests cover too near/far, deadband, velocity/acceleration bounds, displacement budget, invalid estimates, and no motion outside the calibrated envelope |
+| [x] | F03 | Implement flight states and measurement-age supervision | F02, D02 | 3 | Tests cover DISARMED → READY → TAKEOFF → HOLD → TRACK → LAND → DISARMED, plus fault/abort exits; no transition to TRACK without operator enable and healthy prerequisites |
 | [ ] | F04 | Integrate controller with a mock command sink, then props-off hardware | F03, C04 | 2 | Full replay runs at chosen command cadence; detector stalls cannot stop supervision; command bounds and target-loss response match the configured limits |
 | [ ] | F05 | Verify camera/vision failure response with live radio | F04 | 2 | Props-off tests cover camera disconnect, repeated frozen image, processing exception, and target removal; translation cancels and landing state activates as specified; recovery requires re-enable |
 | [ ] | F06 | Verify laptop/radio-loss and positioning/battery fault behavior | F04 | 3 | Props-off tests kill host process and disconnect radio; record actual local firmware response separately from host fault handling; inject invalid position and low-battery telemetry; unresolved behavior blocks G4 |
@@ -181,9 +181,9 @@ Create the following as jobs produce them; these files do not exist merely becau
 docs/hardware.md              inspected hardware and missing prerequisites
 docs/setup.md                 pinned versions, flashing/recovery, startup
 configs/                      camera, target, calibration, flight limits
-src/drone_ranging/acquisition/ recording and replay; live transport still pending
+src/drone_ranging/acquisition/ recording, replay, latest-frame slot; live transport pending
 src/drone_ranging/perception/  detection, geometry, validity
-src/drone_ranging/control/     planned: controller, supervisor, command adapter
+src/drone_ranging/control/     controller, supervisor, mount, mock sink; radio command adapter pending
 tests/                        geometry, replay, state/fault tests
 data/calibration/             images and calibration metadata
 data/bench/                   independent reference measurements + frames
@@ -217,7 +217,7 @@ The 36 core jobs total **73 focused hours**, plus procurement/environment delays
 
 ## 8. Immediate next session
 
-Software progress: B02/B05/B06/B07 and B10 now have tested offline implementations; B04 has calibration loading/scaling, and C03 has replayable logs. The job checkboxes remain open because their hardware dependencies and real-data acceptance are not satisfied. See [README.md](README.md) for the runnable demo and [the software baseline report](reports/software-baseline.md) for evidence and remaining work.
+Software progress: B02/B05/B06/B07 and B10 now have tested offline implementations; B04 has calibration loading/scaling, and C03 has replayable logs. Added on 2026-10-25 (second session): B04 checkerboard fitting with held-out validation (`calibrate`); C01 latest-frame slot, measurement-age policy, live worker/status, and `simulate-live`; F02 bounded controller; F03 supervisor; F04 coordinator against a mock sink; F01 mount transform type that refuses unverified mounts. B02, B06, B07, C01, F02, and F03 are checked off on software evidence ([job log](../reports/job-log.md)); all other boxes remain open because they need hardware, real data, or unfinished fault injection. See [README.md](README.md) for the runnable demo and [the software baseline report](reports/software-baseline.md) for evidence and remaining work.
 
 1. Complete A01-A02: inspect what is actually on the desk and record missing items.
 2. Prove host/radio access with A03-A04 before changing firmware.

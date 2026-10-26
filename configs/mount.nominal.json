@@ -1,0 +1,5 @@
+{
+  "body_from_camera": [[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]],
+  "verified": false,
+  "provenance": "NOMINAL forward-facing AI-deck mount (body x forward, y left, z up); NOT measured. F01 must measure and verify before any motion command."
+}

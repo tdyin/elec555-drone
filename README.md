@@ -1,6 +1,6 @@
 # ELEC555 drone: replayable AprilTag ranging
 
-An offline Python pipeline for the Crazyflie/AI-deck project. It records grayscale images with metadata, detects `tag36h11` using AprilTag 3, estimates calibrated depth and range, and saves overlays and placement-level error reports. No drone is needed to run the demo or tests.
+An offline Python pipeline for the Crazyflie/AI-deck project. It records grayscale images with metadata, detects `tag36h11` using AprilTag 3, estimates calibrated depth and range, and saves overlays and placement-level error reports. It also fits checkerboard camera calibrations with held-out validation, simulates latest-frame live processing, and contains pure (I/O-free) flight supervision and distance-control logic. No drone is needed to run the demo or tests.
 
 ## Run it now
 
@@ -13,7 +13,7 @@ The project-local `.venv` is already installed in this workspace:
 
 The demo generates 300 frames, then runs the real AprilTag detector and pose solver. Output directories must be new; existing data is never overwritten. A completed example is already available under `reports/demo/`.
 
-For a new environment, use Python 3.10 or newer (tested with Python 3.12.14 on macOS arm64):
+For a new environment, use Python 3.10 or newer (tested with Python 3.12.14 on macOS arm64 and Python 3.13.9 on Linux x86_64):
 
 ```bash
 python3.12 -m venv .venv
@@ -75,23 +75,53 @@ Images are imported in lexicographic filename order; zero-pad sequence numbers. 
 
 For real timestamps, dropped-frame counts, placement IDs, or surveyed reference depth, use the recording API in [docs/software.md](docs/software.md). The CLI importer cannot infer these from filenames. Frame dimensions must exactly match calibration; resizing/cropping is never performed silently. Set `tag_size_m` to the measured distance between detection corners, excluding the surrounding white paper.
 
+## Calibrate the camera
+
+Record checkerboard views at the actual stream resolution (for example with `record-images`), then:
+
+```bash
+.venv/bin/drone-ranging calibrate data/calibration/session-01 \
+  --columns 7 --rows 5 --square-m 0.0251 --square-uncertainty-m 0.0002 \
+  --output data/calibration/fit-01
+```
+
+Counts are inner corners; the square size must be measured. Every 5th detected view is held out (or pass `--validation-ids`). Only a fit meeting the held-out RMS target (default ≤1 px) is written as `calibration.json`; otherwise `calibration.rejected.json` is written and the command exits 3. See `calibration_report.json` for per-view errors, edge residuals, and coverage.
+
+## Simulate live processing
+
+```bash
+.venv/bin/drone-ranging simulate-live reports/demo/recording \
+  --calibration reports/demo/calibration.json --config reports/demo/ranging.json \
+  --fps 30 --duration-s 30 --detector-delay-ms 80 --assumed-receive-delay-ms 30
+```
+
+Frames pass through a single-slot latest-frame mailbox; a slow detector skips frames rather than queueing them. Status lines show VALID/INVALID/STALE, age, and received/processed/skipped counts. Without a measured or assumed receive-delay bound, age is unknown and every result is STALE by design. This is a simulation, not latency evidence.
+
 ## Project structure
 
 ```text
 src/drone_ranging/
   acquisition/recording.py    recording writer, integrity checks, replay iterator
+  acquisition/latest.py       latest-frame slot and drop-counting recorder queue
   perception/detector.py     AprilTag 3 adapter and coded corner ordering
   perception/geometry.py     IPPE candidates, distortion handling, width baseline
   perception/pipeline.py     target selection, validity gates, results and overlays
+  perception/live.py         measurement age policy, live worker, status display
+  control/controller.py      bounded single-axis distance controller (pure)
+  control/mounting.py        camera-to-body transform; refuses unverified mounts
+  control/supervisor.py      flight state machine with fault/abort exits
+  control/coordinator.py     supervisor + controller -> command sink (mock only)
+  calibration.py             checkerboard detection, fit, held-out validation
+  simulate.py                simulated live stream from a recording
   config.py                  validated calibration/target configuration and hashes
   reporting.py               pooled and placement-level metrics
-  synthetic.py               deterministic image generator
-  cli.py                     demo, record-images, replay
-configs/                     example configurations; calibration is synthetic
-tests/                       geometry, detector, recording, CLI, metrics regressions
+  synthetic.py               deterministic tag and checkerboard renderer
+  cli.py                     demo, record-images, replay, calibrate, simulate-live
+configs/                     examples; calibration is synthetic, mount is unverified
+tests/                       geometry, detector, recording, calibration, live, control, CLI
 data/{calibration,bench,flights}/  local data, excluded from version control
 docs/software.md             contracts, coordinate frames, limitations
 reports/software-baseline.md     verification evidence and remaining work
 ```
 
-There is no radio client, motor control, live camera adapter, or flight supervisor in this version. Next work is a real stream adapter and checkerboard calibration workflow, followed by bench validation. [Development plan](DEVELOPMENT_PLAN.md) and [software baseline report](reports/software-baseline.md) track the distinction between implemented software and hardware acceptance.
+There is no radio client, motor command path, telemetry ingestion, or live camera adapter in this version; the flight supervisor and controller are exercised only against a mock command sink. Next work is a real AI-deck stream adapter and real checkerboard captures, followed by bench validation. [Development plan](DEVELOPMENT_PLAN.md) and [software baseline report](reports/software-baseline.md) track the distinction between implemented software and hardware acceptance.
