@@ -76,13 +76,23 @@ Flash ESP32 first, then GAP8 (props off; about 5 min and 20 s over the radio):
 
 (2026-10-28 used the equivalent cflib calls in `data/bench/a05-ota-2026-10-28/ota_flash.py`.) After boot the console shows `ESP32: ... SYS: Initialized`, `GAP8: Setting up WiFi AP`, and the open network `WiFi streaming example` appears; the deck is `192.168.4.1:5000`.
 
-Protocol (`examples/other/wifi-img-streamer/cpx_stream.c`, `opencv-viewer.py`): TCP frames `[u16 length][CPX route][CPX function]`, where **length includes the 2 CPX bytes** (unlike NanoCockpit's TCP length). An image starts with an 11-byte header (`0xBC`, u16 width, u16 height, u8 depth, u8 type 0 = raw / 1 = JPEG, u32 size), followed by data packets. The release image sends raw 324×244 8-bit frames at about 9 fps from a **monochrome** sensor. There is no frame counter, timestamp, or checksum, so age can only be bounded by receive time plus a measured delay (C02). `aideck-record` does not speak this protocol yet.
+Protocol (`examples/other/wifi-img-streamer/cpx_stream.c`, `opencv-viewer.py`): TCP frames `[u16 length][CPX route][CPX function]`, where **length includes the 2 CPX bytes** (unlike NanoCockpit's TCP length). An image starts with an 11-byte header (`0xBC`, u16 width, u16 height, u8 depth, u8 type 0 = raw / 1 = JPEG, u32 size), followed by data packets. The release image sends raw 324×244 8-bit frames at about 9 fps from a **monochrome** sensor. There is no frame counter, timestamp, or checksum, so age can only be bounded by receive time plus a measured delay (C02). Record with:
+
+```bash
+nmcli con up "Auto WiFi streaming example" ifname wlp2s0   # join the deck (drops normal WiFi)
+.venv/bin/drone-ranging aideck-record --output data/bench/<new-dir> --frames 100
+nmcli con up TY ifname wlp2s0                              # back to normal WiFi
+```
+
+`--protocol wifi-img-streamer` (default) talks to `192.168.4.1:5000`.
 
 Known issue: the stream stops after 14-94 frames, and the deck then stops answering on WiFi (no ARP replies) with no console message; a Crazyflie power cycle recovers it. Laptop WiFi power saving is not the cause. The NetworkManager profile `Auto WiFi streaming example` has autoconnect and power saving disabled so the laptop does not drop its normal WiFi on its own.
 
 To return to NanoCockpit later: flash the Crazyflie release's ESP32 image (`cfloader flash firmware-cf2-2026.10.zip -w radio://0/80/2M`, or only the `bcAI:esp-fw` target), then the NanoCockpit GAP8 example over JTAG, as below.
 
 ## AI-deck camera streaming with NanoCockpit (A05) — JTAG flash not achieved
+
+**Dropped 2026-10-28 by owner decision:** the project uses the over-the-air setup above; JTAG is no longer pursued. Kept for reference only. The NanoCockpit client remains as `aideck-record --protocol nanocockpit`.
 
 Official guides: [AI-deck getting started](https://www.bitcraze.io/documentation/tutorials/getting-started-with-aideck/), [JTAG programmer and connectors](https://www.bitcraze.io/documentation/repository/aideck-gap8-examples/2026.10.2/development/jtag-programmer/), [flashing a ready-made image](https://www.bitcraze.io/documentation/repository/aideck-gap8-examples/2026.10.2/development/flashing/#flashing-a-ready-made-image), [NanoCockpit streamer and viewer](https://www.bitcraze.io/documentation/repository/aideck-gap8-examples/2026.10.2/examples/nanocockpit/streamer/).
 

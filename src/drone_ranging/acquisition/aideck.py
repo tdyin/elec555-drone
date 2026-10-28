@@ -322,6 +322,9 @@ class AIDeckStream:
     counter. ``capture_timestamp_ns`` is on the GAP8 clock and only comparable within a session.
     """
 
+    clock_note = ("No GAP8-to-host clock mapping (needs a streamer built with CPX_SPI_BIDIRECTIONAL); "
+                  "measurement age is unknown and live results are stale by design.")
+
     def __init__(self, host: str = "aideck.local", port: int = 5000, *, timeout_s: float = 5.0,
                  send_replies: bool = True, clock_ns: Callable[[], int] = time.monotonic_ns,
                  connect: Callable[..., socket.socket] = socket.create_connection) -> None:
@@ -367,8 +370,9 @@ class AIDeckStream:
                                       self.sequencer.unwrap_near(meta.reply_recv_timestamp_us))
         if self.send_replies and self._socket is not None:
             reply = OFFBOARD.pack(meta.frame_timestamp_us, meta.frame_id, 0, 0.0, 0.0, 0.0, 0.0)
-            self._socket.sendall(b"".join(encode_tcp(p) for p in encode_buffer(BufferType.INFERENCE, reply)))
+            # Stamp before sending: the deck may receive the reply before sendall returns.
             self.clock.reply_sent(capture_us, self._clock())
+            self._socket.sendall(b"".join(encode_tcp(p) for p in encode_buffer(BufferType.INFERENCE, reply)))
             self.replies_sent += 1
         self.dropped_by_camera += dropped
         metadata = FrameMetadata(
@@ -393,25 +397,28 @@ class AIDeckStream:
                 "replies_sent": self.replies_sent, "reply_stats_seen": self.reply_stats_seen,
                 "clock_inconsistencies": self.clock.inconsistent}
 
+    def session_info(self) -> dict:
+        return {"source": "aideck_nanocockpit", "host": self.host, "port": self.port,
+                "cpx_version": CPX_VERSION, "metadata_version": METADATA_VERSION,
+                "send_replies": self.send_replies,
+                "note": "frame_id is a host sequence; source_frame_id is the camera counter; "
+                        "dropped_since_previous counts camera-side drops only"}
+
     def close(self) -> None:
         if self._socket is not None:
             self._socket.close()
             self._socket = None
 
 
-def record_stream(stream: AIDeckStream, output: Path, *, max_frames: int | None = None,
+def record_stream(stream, output: Path, *, max_frames: int | None = None,
                   duration_s: float | None = None, queue_size: int = 64) -> dict:
-    """Record a live session. Disk writes run on a separate thread behind a bounded queue whose
+    """Record a live session from ``AIDeckStream`` or ``WifiImageStream``. Disk writes run on a separate thread behind a bounded queue whose
     drops are counted (they also show as gaps in ``frame_id``). The recording is finalized with
     every frame that arrived, and ``stream_summary.json`` states why the session ended."""
     if max_frames is None and duration_s is None:
         raise ValueError("Give max_frames and/or duration_s")
-    session = {"source": "aideck_nanocockpit", "host": stream.host, "port": stream.port,
-               "cpx_version": CPX_VERSION, "metadata_version": METADATA_VERSION,
-               "send_replies": stream.send_replies,
-               "started_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-               "note": "frame_id is a host sequence; source_frame_id is the camera counter; "
-                       "dropped_since_previous counts camera-side drops only"}
+    session = {**stream.session_info(),
+               "started_utc": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     pending = DropCountingQueue(queue_size)
     stop = threading.Event()
     writer = RecordingWriter(output, session)
@@ -454,6 +461,7 @@ def record_stream(stream: AIDeckStream, output: Path, *, max_frames: int | None 
         writer.close(complete=written > 0 and not write_error)
 
     def intervals_ms(values: list[int]) -> dict | None:
+        values = [v for v in values if v is not None]
         if len(values) < 2:
             return None
         steps = np.diff(np.array(values, dtype=np.int64)) / 1e6
@@ -465,9 +473,7 @@ def record_stream(stream: AIDeckStream, output: Path, *, max_frames: int | None 
                "capture_interval_ms": intervals_ms(captures), "receive_interval_ms": intervals_ms(receives),
                "stream": stream.stats(),
                "clock_mapping": None if mapping is None else asdict(mapping),
-               "clock_note": None if mapping else
-               "No GAP8-to-host clock mapping (needs a streamer built with CPX_SPI_BIDIRECTIONAL); "
-               "measurement age is unknown and live results are stale by design."}
+               "clock_note": None if mapping else stream.clock_note}
     write_json(output / "stream_summary.json", summary)
     if write_error:
         raise write_error[0]

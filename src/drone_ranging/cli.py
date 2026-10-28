@@ -176,31 +176,44 @@ def main(argv: list[str] | None = None) -> int:
     board.add_argument("--rows", type=int, default=5, help="Inner corners per column")
     board.add_argument("--square-mm", type=float, default=25.0)
     board.add_argument("--paper", choices=["letter", "a4"], default="letter")
-    stream = commands.add_parser("aideck-record",
-                                 help="Record frames from the AI-deck NanoCockpit streamer over WiFi (A05)")
-    stream.add_argument("--host", default="aideck.local", help="AI-deck address (AP mode: aideck.local)")
+    stream = commands.add_parser("aideck-record", help="Record frames from the AI-deck camera over WiFi (A05)")
+    stream.add_argument("--protocol", choices=["wifi-img-streamer", "nanocockpit"], default="wifi-img-streamer",
+                        help="GAP8 app on the deck: Bitcraze's original WiFi image streamer (flashed over the "
+                             "radio; default) or the NanoCockpit streamer")
+    stream.add_argument("--host", help="AI-deck address (default 192.168.4.1 for wifi-img-streamer, "
+                                       "aideck.local for nanocockpit)")
     stream.add_argument("--port", type=int, default=5000)
     stream.add_argument("--output", type=Path, required=True, help="New recording directory")
     stream.add_argument("--frames", type=int, help="Stop after this many frames")
     stream.add_argument("--duration-s", type=float, help="Stop after this many seconds")
     stream.add_argument("--timeout-s", type=float, default=5.0, help="Fail if no data arrives for this long")
     stream.add_argument("--no-replies", action="store_true",
-                        help="Do not send round-trip replies (disables clock mapping)")
+                        help="NanoCockpit only: do not send round-trip replies (disables clock mapping)")
     args = parser.parse_args(argv)
     try:
         if args.command == "aideck-record":
             from .acquisition.aideck import AIDeckStream, record_stream
             if args.frames is None and args.duration_s is None:
                 args.frames = 100
-            client = AIDeckStream(args.host, args.port, timeout_s=args.timeout_s,
-                                  send_replies=not args.no_replies)
+            if args.protocol == "nanocockpit":
+                client = AIDeckStream(args.host or "aideck.local", args.port, timeout_s=args.timeout_s,
+                                      send_replies=not args.no_replies)
+            else:
+                from .acquisition.wifistreamer import WifiImageStream
+                client = WifiImageStream(args.host or "192.168.4.1", args.port, timeout_s=args.timeout_s)
             summary = record_stream(client, args.output, max_frames=args.frames, duration_s=args.duration_s)
             s = summary["stream"]
             print(f"{summary['frames_written']} frames to {args.output} ({summary['end_reason']}); "
-                  f"camera drops {s['dropped_by_camera']}, recorder drops {summary['dropped_by_recorder']}, "
-                  f"checksum failures {s['checksum_failures']}, aborted buffers {s['aborted_buffers']}")
-            if summary["capture_interval_ms"]:
-                print(f"capture interval mean {summary['capture_interval_ms']['mean']:.1f} ms")
+                  f"recorder drops {summary['dropped_by_recorder']}")
+            if args.protocol == "nanocockpit":
+                print(f"camera drops {s['dropped_by_camera']}, checksum failures {s['checksum_failures']}, "
+                      f"aborted buffers {s['aborted_buffers']}")
+            else:
+                print("camera drops not detectable (no frame counter); no checksums")
+            for name in ("capture_interval_ms", "receive_interval_ms"):
+                if summary[name]:
+                    print(f"{name.split('_')[0]} interval mean {summary[name]['mean']:.1f} ms, "
+                          f"max {summary[name]['max']:.1f} ms")
             print("clock mapping: " + ("none (age unknown; live results stale)" if summary["clock_mapping"]
                                        is None else f"±{summary['clock_mapping']['uncertainty_ns'] / 1e6:.1f} ms"))
             return 0 if summary["end_reason"] == "complete" else 4

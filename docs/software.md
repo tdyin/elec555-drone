@@ -129,6 +129,10 @@ Defaults require ≥20 training and ≥5 held-out views and held-out RMS ≤1 px
 
 The capture timestamp marks the end of readout, so exposure started earlier by the exposure plus readout time. That interval is not included in the age bound and must be accounted for in C02. Testing so far uses a simulated streamer built from the vendor C sources' packet layout, not a real device.
 
+### Original WiFi image streamer
+
+`acquisition/wifistreamer.py` (`WifiImageStream`) reads Bitcraze's original streamer (`examples/other/wifi-img-streamer`), which is what the deck runs. Its TCP length field includes the 2 CPX bytes. `WifiImageAssembler` accepts only GAP8→host APP packets, and only an 11-byte `0xBC` header with depth 1, raw or JPEG, and a raw size equal to `width × height`. Data must add up exactly to the declared size; an overrun ends the session. Other CPX packets are counted and skipped. Frames carry no capture time (`capture_clock = "unknown"`), no source counter, and no checksum, so `dropped_since_previous` is always 0 and does not mean "no drops". `record_stream` takes either client.
+
 ## Flight control logic (F02-F04 software, no I/O)
 
 The `control` package contains pure logic only. There is no radio adapter or motor command path.

@@ -119,15 +119,15 @@ It logs battery, flags, attitude, RSSI, and link latency for 2 minutes, then rec
 
 ## Record from the AI-deck camera
 
-After the GAP8 streamer is flashed (A05; see [docs/setup.md](docs/setup.md)), join the `aideck-nanocockpit` WiFi and run:
+The AI-deck runs Bitcraze's original WiFi image streamer, flashed over the Crazyflie radio (A05; see [docs/setup.md](docs/setup.md)). Join the open `WiFi streaming example` network and run:
 
 ```bash
 .venv/bin/drone-ranging aideck-record --output data/bench/a05-stream-01 --frames 100
 ```
 
-This speaks the NanoCockpit protocol directly (CPX over TCP, port 5000) and writes a normal recording that `replay` and `calibrate` accept. Each frame keeps the camera's frame counter, camera-side drop count, and GAP8 end-of-frame timestamp. `stream_summary.json` records why the session ended, checksum and sequence faults, recorder drops, and frame intervals. Exit 0 means the requested frames arrived; 4 means the stream ended early (frames received so far are still finalized).
+This writes a normal recording that `replay` and `calibrate` accept, plus `stream_summary.json` with why the session ended, recorder drops, and receive intervals. Exit 0 means the requested frames arrived; 4 means the stream ended early (frames received so far are still finalized). This streamer has no frame counter, timestamp, or checksum, so camera-side drops are invisible and measurement age stays unknown (live results stale) until a receive-delay bound is measured or the streamer is rebuilt with timestamps (C02).
 
-The client sends the same round-trip replies as the vendor viewer. If the streamer was built with `CPX_SPI_BIDIRECTIONAL`, these give a measured GAP8-to-host clock mapping, so measurement age becomes known (C02). The prebuilt streamer leaves that option off, so age stays unknown and live results are stale by design.
+`--protocol nanocockpit` selects the NanoCockpit client instead (camera counter, GAP8 timestamps, round-trip clock mapping). That firmware needs JTAG to flash and is not on the deck.
 
 ## Project structure
 
@@ -136,6 +136,7 @@ src/drone_ranging/
   acquisition/recording.py    recording writer, integrity checks, replay iterator
   acquisition/latest.py       latest-frame slot and drop-counting recorder queue
   acquisition/aideck.py       AI-deck NanoCockpit stream client, clock mapping, live recorder
+  acquisition/wifistreamer.py  client for Bitcraze's original AI-deck WiFi image streamer
   perception/detector.py     AprilTag 3 adapter and coded corner ordering
   perception/geometry.py     IPPE candidates, distortion handling, width baseline
   perception/pipeline.py     target selection, validity gates, results and overlays
