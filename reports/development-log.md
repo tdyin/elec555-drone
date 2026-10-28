@@ -117,6 +117,12 @@ Added vector PDF generators for the tag and the calibration checkerboard (`print
 
 Added the AI-deck stream client (`aideck-record`), written from the vendor client and GAP8 sources rather than depending on them. Its tests found a field-offset bug before any hardware was involved. Reading the vendor sources showed that the prebuilt streamer sends replies one way only and adds no checksums. Measured image age (C02) therefore needs a rebuilt streamer; until then, live results stay stale by design.
 
+## 2026-10-27/28: JTAG blocked, camera reached over the air
+
+The USB-B cable arrived and Docker access was set up, but the Olimex never saw a chip on either AI-deck JTAG header, in either plug orientation, while the deck was demonstrably powered. Nothing was written. The fault is most likely in the programmer chain and is still open.
+
+Rather than wait, the AI-deck was switched to Bitcraze's original firmware pair, which flashes over the Crazyflie radio. This worked first time and proved the factory GAP8 bootloader was intact. It gave the project's first real camera frames. They confirmed the camera direction, upright orientation, a monochrome sensor, and that a front propeller intrudes at the image edge. The cost is a protocol with no frame counter or timestamps, so C02 now depends on a measured receive-delay bound or a rebuilt streamer. The stream also stops after a few seconds; that is the next problem. Numbers are in the [job log](job-log.md).
+
 ## Status and next work
 
 Checked-off jobs and their evidence are listed in the [job log](job-log.md).

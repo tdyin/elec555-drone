@@ -33,8 +33,8 @@ Updated 2026-10-26 13:40 with owner approval to release **2026.10** (`firmware-c
 | STM32 firmware | `2026.08`, build `54f31e243a0b`, `CLEAN` | `2025.09.1`, build `6532d3876741` |
 | nRF51 firmware | `2026.08 (CF21)` | `2025.02 (CF21)` |
 | nRF51 bootloader + SoftDevice | `2024.10.0`, S130 (unchanged; flasher skipped it) | same |
-| AI-deck ESP32 | NanoCockpit `2026.10` (from the release zip) | unknown (`AIDECK: Not setting up WiFi`) |
-| AI-deck GAP8 | **not flashed**; needs the JTAG programmer | unknown |
+| AI-deck ESP32 | **Original firmware `2025.02`** (`aideck_esp.bin`, OTA 2026-10-28); was NanoCockpit `2026.10` from the release zip 2026-10-26 to 10-28 | unknown (`AIDECK: Not setting up WiFi`) |
+| AI-deck GAP8 | **`aideck_gap8_wifi_img_streamer_with_ap.bin` 2026.10.2** (OTA 2026-10-28; the factory GAP8 bootloader is still present) | unknown |
 
 Flash command, from a separate cfclient environment (`~/.local/share/cfclient-venv`, cfclient 2026.8.1):
 
@@ -58,7 +58,31 @@ The first attempt failed before writing anything ("Could not connect to bootload
 
 Do not update firmware casually. The AI-deck GAP8 streamer must come from the matching example release (aideck-gap8-examples 2026.10.x for NanoCockpit); pin the pair together in A05.
 
-## AI-deck camera streaming (A05) — prepared, not yet flashed
+## AI-deck camera streaming over the air (A05, current setup)
+
+JTAG flashing failed (see the A05 rows in the [job log](../reports/job-log.md)), so on 2026-10-28 the AI-deck was switched to Bitcraze's *original* firmware combination, which is flashed through the Crazyflie radio. No JTAG is needed because the GAP8 bootloader was never overwritten. Files are in `~/Dev/aideck-ota/`:
+
+| File | Release | SHA-256 |
+| --- | --- | --- |
+| `aideck_esp-2025.02.bin` | aideck-esp-firmware 2025.02 (no published hash; size 711088 matches the release) | `539c0e5229928db9b7f79bdb24027045d8d556e4717629a09a76273353267f47` |
+| `aideck_gap8_wifi_img_streamer_with_ap-2026.10.2.bin` | aideck-gap8-examples 2026.10.2 (matches GitHub's digest) | `709ee438768e1060bd278cb4f0eb983dc252028c79a84f583601ff28dcb06a9b` |
+
+Flash ESP32 first, then GAP8 (props off; about 5 min and 20 s over the radio):
+
+```bash
+~/.local/share/cfclient-venv/bin/cfloader flash ~/Dev/aideck-ota/aideck_esp-2025.02.bin deck-bcAI:esp-fw -w radio://0/80/2M
+~/.local/share/cfclient-venv/bin/cfloader flash ~/Dev/aideck-ota/aideck_gap8_wifi_img_streamer_with_ap-2026.10.2.bin deck-bcAI:gap8-fw -w radio://0/80/2M
+```
+
+(2026-10-28 used the equivalent cflib calls in `data/bench/a05-ota-2026-10-28/ota_flash.py`.) After boot the console shows `ESP32: ... SYS: Initialized`, `GAP8: Setting up WiFi AP`, and the open network `WiFi streaming example` appears; the deck is `192.168.4.1:5000`.
+
+Protocol (`examples/other/wifi-img-streamer/cpx_stream.c`, `opencv-viewer.py`): TCP frames `[u16 length][CPX route][CPX function]`, where **length includes the 2 CPX bytes** (unlike NanoCockpit's TCP length). An image starts with an 11-byte header (`0xBC`, u16 width, u16 height, u8 depth, u8 type 0 = raw / 1 = JPEG, u32 size), followed by data packets. The release image sends raw 324×244 8-bit frames at about 9 fps from a **monochrome** sensor. There is no frame counter, timestamp, or checksum, so age can only be bounded by receive time plus a measured delay (C02). `aideck-record` does not speak this protocol yet.
+
+Known issue: the stream stops after 14-94 frames, and the deck then stops answering on WiFi (no ARP replies) with no console message; a Crazyflie power cycle recovers it. Laptop WiFi power saving is not the cause. The NetworkManager profile `Auto WiFi streaming example` has autoconnect and power saving disabled so the laptop does not drop its normal WiFi on its own.
+
+To return to NanoCockpit later: flash the Crazyflie release's ESP32 image (`cfloader flash firmware-cf2-2026.10.zip -w radio://0/80/2M`, or only the `bcAI:esp-fw` target), then the NanoCockpit GAP8 example over JTAG, as below.
+
+## AI-deck camera streaming with NanoCockpit (A05) — JTAG flash not achieved
 
 Official guides: [AI-deck getting started](https://www.bitcraze.io/documentation/tutorials/getting-started-with-aideck/), [JTAG programmer and connectors](https://www.bitcraze.io/documentation/repository/aideck-gap8-examples/2026.10.2/development/jtag-programmer/), [flashing a ready-made image](https://www.bitcraze.io/documentation/repository/aideck-gap8-examples/2026.10.2/development/flashing/#flashing-a-ready-made-image), [NanoCockpit streamer and viewer](https://www.bitcraze.io/documentation/repository/aideck-gap8-examples/2026.10.2/examples/nanocockpit/streamer/).
 
