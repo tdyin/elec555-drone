@@ -69,9 +69,9 @@ Prepared on this laptop on 2026-10-26:
 | GAP8 streamer image | `~/Dev/aideck-gap8-examples-2026.10.2/aideck_gap8_nanocockpit_streamer.bin` (release 2026.10.2, SHA-256 `d4adbf6b701ff8b4f887d3c5150593f1c75166ef55226040e21b45114ec07a94`) |
 | Examples source | `~/Dev/aideck-gap8-examples-2026.10.2/` (tag 2026.10.2 tarball) |
 | Viewer | `nanocockpit/client/aideck_cpx_streamer`, installed with `uv sync` (`~/.local/bin/uv` 0.13.5) |
-| Docker | Installed. The user is **not** in the `docker` group, and image `bitcraze/aideck:3.8.1` has not been pulled yet |
+| Docker | User in the `docker` group (2026-10-27; without re-login, run Docker via `sg docker -c "..."`); image `bitcraze/aideck:3.8.1` pulled |
 
-Hardware for flashing: Olimex ARM-USB-TINY-H plus the ARM-JTAG-20-10 adapter (20-pin to 10-pin, 1.27 mm), and a **USB type-B cable (missing)**. The adapter plugs into the AI-deck's **GAP8** JTAG connector: the left one viewed from above with the camera at the front. Pin 1 is on the left, marked "1" on the underside. Keep the AI-deck mounted on the Crazyflie and powered.
+Hardware for flashing: Olimex ARM-USB-TINY-H plus the ARM-JTAG-20-10 adapter (20-pin to 10-pin, 1.27 mm) and a USB type-B cable (now present). If OpenOCD reports `JTAG scan chain interrogation failed: all ones`, it never reached the chip and wrote nothing: check the header, pin 1 orientation, and seating before retrying (see the A05 rows in the [job log](../reports/job-log.md)). The adapter plugs into the AI-deck's **GAP8** JTAG connector: the left one viewed from above with the camera at the front. Pin 1 is on the left, marked "1" on the underside. Keep the AI-deck mounted on the Crazyflie and powered.
 
 Steps, with props off:
 
