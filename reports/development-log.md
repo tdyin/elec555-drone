@@ -131,7 +131,7 @@ The freeze turned out to be upstream issue #150. Bitcraze never fixed it in this
 
 To keep calibration and bench ranging moving, the recorder can now recover from a freeze. One recording spans several stream sessions, and between sessions a bench-only hook power-cycles the Crazyflie over the radio, rejoins the deck's WiFi, and waits for ping. Each session and recovery is logged, and frame IDs stay unique across sessions. This is for bench data only: each freeze costs about 30 s, and cutting power in flight would drop the vehicle. A stable stream is still required before any flight gate.
 
-The first hardware run of recovery failed. After the power cycle the deck's WiFi never came up, and radio connections hung. The JTAG programmer was plugged into the AI-deck at the time. The working hypothesis, not yet tested, is that it holds the GAP8 in reset.
+The first hardware run of recovery failed. After the power cycle the deck's WiFi never came up, and radio connections hung. The JTAG programmer was plugged into the AI-deck at the time. The working hypothesis, not yet tested, is that it holds the GAP8 in reset. With the ribbon unplugged and a battery power cycle, the access point came back. A 3-minute run then recovered from all five freezes automatically. Frames still arrived only about 11% of the time, because each recovery costs about 25 s, so this unblocks bench data collection but not live use.
 
 ## Status and next work
 
