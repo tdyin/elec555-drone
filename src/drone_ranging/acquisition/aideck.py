@@ -13,7 +13,7 @@ GAP8 and no mapping is produced; measurements then stay "unknown age" (stale) by
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from enum import IntEnum
 from pathlib import Path
@@ -411,14 +411,27 @@ class AIDeckStream:
 
 
 def record_stream(stream, output: Path, *, max_frames: int | None = None,
-                  duration_s: float | None = None, queue_size: int = 64) -> dict:
-    """Record a live session from ``AIDeckStream`` or ``WifiImageStream``. Disk writes run on a separate thread behind a bounded queue whose
-    drops are counted (they also show as gaps in ``frame_id``). The recording is finalized with
-    every frame that arrived, and ``stream_summary.json`` states why the session ended."""
+                  duration_s: float | None = None, queue_size: int = 64,
+                  recover: Callable[[], None] | None = None, max_recoveries: int = 0) -> dict:
+    """Record from ``AIDeckStream`` or ``WifiImageStream`` into one recording.
+
+    ``stream`` is a client, or a zero-argument factory returning a new client per session. When a
+    session fails (timeout, remote close, protocol error, connection error) and ``recover`` is given,
+    it is called and a new session starts, up to ``max_recoveries`` times; this needs a factory.
+    Frame IDs stay unique across sessions and ``camera_settings["session"]`` marks each frame's
+    session (capture clocks are not comparable across sessions). Disk writes run on a separate
+    thread behind a bounded queue whose drops are counted. The recording is finalized with every
+    frame that arrived, and ``stream_summary.json`` lists each session and why it ended.
+    """
     if max_frames is None and duration_s is None:
         raise ValueError("Give max_frames and/or duration_s")
-    session = {**stream.session_info(),
-               "started_utc": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    factory = stream if callable(stream) and not hasattr(stream, "frames") else None
+    if max_recoveries and (recover is None or factory is None):
+        raise ValueError("Recovery needs a recover callback and a stream factory")
+    current = factory() if factory else stream
+    session = {**current.session_info(),
+               "started_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+               "recovery": {"enabled": bool(max_recoveries), "max_recoveries": max_recoveries}}
     pending = DropCountingQueue(queue_size)
     stop = threading.Event()
     writer = RecordingWriter(output, session)
@@ -436,44 +449,85 @@ def record_stream(stream, output: Path, *, max_frames: int | None = None,
     thread = threading.Thread(target=drain, name="aideck-recorder", daemon=True)
     thread.start()
     started = time.monotonic()
-    end_reason, captures, receives = "complete", [], []
+    sessions: list[dict] = []
+    captures: list[list[int | None]] = []
+    receives: list[list[int]] = []
+    total, end_reason, done = 0, "complete", False
+
+    def finished() -> bool:
+        return ((max_frames is not None and total >= max_frames)
+                or (duration_s is not None and time.monotonic() - started >= duration_s))
+
     try:
-        for frame in stream.frames():
-            pending.put(frame)
-            captures.append(frame.metadata.capture_timestamp_ns)
-            receives.append(frame.metadata.receive_timestamp_ns)
-            if write_error:
-                end_reason = "write_error"
+        while True:
+            index = len(sessions)
+            record = {"index": index, "frames": 0, "end_reason": "complete",
+                      "started_s": round(time.monotonic() - started, 3)}
+            sessions.append(record)
+            captures.append([])
+            receives.append([])
+            try:
+                for frame in current.frames():
+                    metadata = replace(frame.metadata, frame_id=total, camera_settings={
+                        **frame.metadata.camera_settings, "session": index})
+                    pending.put(Frame(frame.image, metadata))
+                    total += 1
+                    record["frames"] += 1
+                    captures[-1].append(metadata.capture_timestamp_ns)
+                    receives[-1].append(metadata.receive_timestamp_ns)
+                    if write_error:
+                        record["end_reason"] = end_reason = "write_error"
+                        done = True
+                        break
+                    if finished():
+                        end_reason, done = "complete", True
+                        break
+            except (StreamTimeout, StreamClosed, ProtocolError, OSError) as exc:
+                record["end_reason"] = end_reason = f"{type(exc).__name__}: {exc}"
+            finally:
+                current.close()
+                record["stream"] = current.stats()
+            if done or finished():
+                if not done:
+                    end_reason = "complete"
                 break
-            if max_frames is not None and stream.frames_yielded >= max_frames:
+            if len(sessions) > max_recoveries:
                 break
-            if duration_s is not None and time.monotonic() - started >= duration_s:
+            t0 = time.monotonic()
+            try:
+                recover()
+            except Exception as exc:  # noqa: BLE001 - recorded; the recording still finalizes
+                record["recovery"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+                end_reason = f"recovery failed: {type(exc).__name__}: {exc}"
                 break
-    except (StreamTimeout, StreamClosed, ProtocolError, OSError) as exc:
-        end_reason = f"{type(exc).__name__}: {exc}"
+            record["recovery"] = {"ok": True, "duration_s": round(time.monotonic() - t0, 1)}
+            current = factory()
     except KeyboardInterrupt:
         end_reason = "operator_interrupt"
     finally:
-        stream.close()
+        current.close()
         stop.set()
         thread.join()
         written = writer.frame_count
         writer.close(complete=written > 0 and not write_error)
 
-    def intervals_ms(values: list[int]) -> dict | None:
-        values = [v for v in values if v is not None]
-        if len(values) < 2:
+    def intervals_ms(groups: list[list]) -> dict | None:
+        steps = [np.diff(np.array(g, dtype=np.int64)) / 1e6
+                 for g in ([v for v in group if v is not None] for group in groups) if len(g) >= 2]
+        if not steps:
             return None
-        steps = np.diff(np.array(values, dtype=np.int64)) / 1e6
+        steps = np.concatenate(steps)
         return {"mean": float(steps.mean()), "p95": float(np.percentile(steps, 95)), "max": float(steps.max())}
 
-    mapping = stream.clock_mapping()
+    mapping = current.clock_mapping()
     summary = {"end_reason": end_reason, "frames_written": written,
                "dropped_by_recorder": pending.dropped, "elapsed_s": time.monotonic() - started,
                "capture_interval_ms": intervals_ms(captures), "receive_interval_ms": intervals_ms(receives),
-               "stream": stream.stats(),
+               "recoveries": sum(1 for s in sessions if s.get("recovery", {}).get("ok")),
+               "sessions": sessions,
+               "stream": current.stats(),
                "clock_mapping": None if mapping is None else asdict(mapping),
-               "clock_note": None if mapping else stream.clock_note}
+               "clock_note": None if mapping else current.clock_note}
     write_json(output / "stream_summary.json", summary)
     if write_error:
         raise write_error[0]

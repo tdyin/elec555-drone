@@ -123,6 +123,16 @@ The USB-B cable arrived and Docker access was set up, but the Olimex never saw a
 
 Rather than wait, the AI-deck was switched to Bitcraze's original firmware pair, which flashes over the Crazyflie radio. This worked first time and proved the factory GAP8 bootloader was intact. It gave the project's first real camera frames. They confirmed the camera direction, upright orientation, a monochrome sensor, and that a front propeller intrudes at the image edge. The cost is a protocol with no frame counter or timestamps, so C02 now depends on a measured receive-delay bound or a rebuilt streamer. The stream also stops after a few seconds; that is the next problem. Numbers are in the [job log](job-log.md).
 
+## 2026-10-28: Recorder for the original streamer, freeze, recovery
+
+`aideck-record` gained a client for the original WiFi streamer, now the default, and recorded 100 real frames that replay. Writing it surfaced a flaky test in the NanoCockpit client. The cause was a real bug: replies were timestamped after sending, which could make the clock bound unsafe. They are now stamped before sending.
+
+The freeze turned out to be upstream issue #150. Bitcraze never fixed it in this streamer and recommends NanoCockpit, which needs JTAG. The owner had decided to drop JTAG once over-the-air flashing worked. After learning this, the owner asked for one more JTAG attempt, which again found no chip on the cable. JTAG remains blocked on a physical check of the cable path.
+
+To keep calibration and bench ranging moving, the recorder can now recover from a freeze. One recording spans several stream sessions, and between sessions a bench-only hook power-cycles the Crazyflie over the radio, rejoins the deck's WiFi, and waits for ping. Each session and recovery is logged, and frame IDs stay unique across sessions. This is for bench data only: each freeze costs about 30 s, and cutting power in flight would drop the vehicle. A stable stream is still required before any flight gate.
+
+The first hardware run of recovery failed. After the power cycle the deck's WiFi never came up, and radio connections hung. The JTAG programmer was plugged into the AI-deck at the time. The working hypothesis, not yet tested, is that it holds the GAP8 in reset.
+
 ## Status and next work
 
 Checked-off jobs and their evidence are listed in the [job log](job-log.md).
@@ -131,16 +141,14 @@ were sent.**
 
 Next work, in gated order:
 
-1. Finish photos, revision/orientation checks, connector/obstruction inspection,
-   and mass documentation (A01-A02).
-2. Complete the toolchain and GAP8 flash; save 100 decoded images with an
-   orientation/mirroring check (A03/A05).
-3. Verify simultaneous camera/radio operation and the combined bench gate
-   (A06/G0).
+1. Close A01-A02: secure the battery lead and photograph the AI-deck revision.
+2. A05: get a stable stream (test recovery with the JTAG cable unplugged; try a slower rebuilt
+   streamer with a frame counter and timestamp, flashed over the air), then save 100 frames
+   with the printed-arrow orientation check. JTAG/NanoCockpit stays open pending a cable check.
+3. Verify simultaneous camera/radio operation and the combined bench gate (A06/G0).
 4. Collect real checkerboard/target data, fit and validate calibration, and pass
-   stationary ranging acceptance.
-5. Implement the real stream adapter, measure freshness, and inject stream
-   faults; simulated timing is insufficient.
-6. Perform the deferred positioning test, implement the single flight command
-   path and abort/watchdog handling, and pass props-off fault checks before
-   considering separately supervised flight gates.
+   stationary ranging acceptance (B-series).
+5. Measure freshness (C02; the current streamer has no timestamps) and inject stream faults (C03).
+6. Perform the positioning test (D01), implement the single flight command path and
+   abort/watchdog handling, and pass props-off fault checks before considering separately
+   supervised flight gates.

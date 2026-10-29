@@ -141,3 +141,70 @@ def test_cli_defaults_to_wifi_streamer(tmp_path, capsys):
                  "--frames", "2"])
     out = capsys.readouterr().out
     assert code == 4 and "refused" in out and "not detectable" in out
+
+
+def test_record_stream_recovers_across_sessions(tmp_path):
+    decks = iter([FakeDeck(image_packets(frames(1)[0]) * 2, close_after=False),   # freezes after 2
+                  FakeDeck(b"garbage!" * 4),                                       # protocol error
+                  FakeDeck(b"".join(image_packets(f) for f in frames(5)), close_after=False)])
+    recoveries = []
+
+    def factory():
+        return WifiImageStream("fake", connect=next(decks).connect, timeout_s=0.3)
+
+    summary = record_stream(factory, tmp_path / "rec", max_frames=6, recover=lambda: recoveries.append(1),
+                            max_recoveries=3)
+    assert summary["end_reason"] == "complete" and summary["frames_written"] == 6
+    assert len(recoveries) == 2 and summary["recoveries"] == 2
+    assert [s["frames"] for s in summary["sessions"]] == [2, 0, 4]
+    assert summary["sessions"][0]["end_reason"].startswith("StreamTimeout")
+    assert summary["sessions"][1]["end_reason"].startswith("ProtocolError")
+    recording = Recording(tmp_path / "rec")
+    metas = [f.metadata for f in recording]
+    assert [m.frame_id for m in metas] == list(range(6))
+    assert [m.camera_settings["session"] for m in metas] == [0, 0, 2, 2, 2, 2]
+
+
+def test_record_stream_stops_when_recoveries_run_out_or_fail(tmp_path):
+    def frozen():
+        return WifiImageStream("fake", connect=FakeDeck(image_packets(frames(1)[0]), close_after=False).connect,
+                               timeout_s=0.2)
+
+    summary = record_stream(frozen, tmp_path / "a", max_frames=10, recover=lambda: None, max_recoveries=1)
+    assert summary["frames_written"] == 2 and len(summary["sessions"]) == 2
+    assert summary["end_reason"].startswith("StreamTimeout")
+
+    def broken():
+        raise TimeoutError("deck not reachable")
+    summary = record_stream(frozen, tmp_path / "b", max_frames=10, recover=broken, max_recoveries=3)
+    assert summary["frames_written"] == 1 and summary["end_reason"].startswith("recovery failed")
+    assert summary["sessions"][0]["recovery"]["ok"] is False
+    assert len(Recording(tmp_path / "b")) == 1
+
+    with pytest.raises(ValueError):
+        record_stream(frozen(), tmp_path / "c", max_frames=1, recover=lambda: None, max_recoveries=1)
+
+
+def test_power_cycle_recovery_rejoins_and_waits_for_ping():
+    from subprocess import CompletedProcess
+    from drone_ranging.hardware.aideck_recovery import PowerCycleRecovery
+    calls, now = [], [0.0]
+    pings = iter([1, 1, 0])
+
+    def run(args, **kwargs):
+        calls.append(args[0])
+        code = next(pings) if args[0] == "ping" else 0
+        return CompletedProcess(args, code)
+
+    def sleep(s):
+        now[0] += s
+    cycled = []
+    recovery = PowerCycleRecovery("radio://x", "192.168.4.1", wifi_connection="deck", power_cycle=cycled.append,
+                                  run=run, sleep=sleep, clock=lambda: now[0])
+    recovery()
+    assert cycled == ["radio://x"] and calls == ["nmcli", "ping"] * 3 and now[0] == 20 + 3 + 3
+
+    never = PowerCycleRecovery("radio://x", "h", power_cycle=lambda uri: None, reachable_timeout_s=10,
+                               run=lambda args, **k: CompletedProcess(args, 1), sleep=sleep, clock=lambda: now[0])
+    with pytest.raises(TimeoutError):
+        never()

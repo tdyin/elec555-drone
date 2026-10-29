@@ -127,6 +127,8 @@ The AI-deck runs Bitcraze's original WiFi image streamer, flashed over the Crazy
 
 This writes a normal recording that `replay` and `calibrate` accept, plus `stream_summary.json` with why the session ended, recorder drops, and receive intervals. Exit 0 means the requested frames arrived; 4 means the stream ended early (frames received so far are still finalized). This streamer has no frame counter, timestamp, or checksum, so camera-side drops are invisible and measurement age stays unknown (live results stale) until a receive-delay bound is measured or the streamer is rebuilt with timestamps (C02).
 
+The stream freezes after a few seconds (upstream issue). For bench recording, `--recover-uri radio://0/80/2M/E7E7E7E7E7 --wifi-connection "Auto WiFi streaming example"` power-cycles the drone and continues the recording after each freeze. This is bench only and must never be used in flight; details are in [docs/setup.md](docs/setup.md).
+
 `--protocol nanocockpit` selects the NanoCockpit client instead (camera counter, GAP8 timestamps, round-trip clock mapping). That firmware needs JTAG to flash and is not on the deck.
 
 ## Project structure

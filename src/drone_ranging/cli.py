@@ -189,22 +189,47 @@ def main(argv: list[str] | None = None) -> int:
     stream.add_argument("--timeout-s", type=float, default=5.0, help="Fail if no data arrives for this long")
     stream.add_argument("--no-replies", action="store_true",
                         help="NanoCockpit only: do not send round-trip replies (disables clock mapping)")
+    stream.add_argument("--recover-uri", metavar="URI",
+                        help="BENCH ONLY: on a stream freeze, power-cycle the whole Crazyflie over this radio "
+                             "URI and reconnect (cuts power; never use in flight)")
+    stream.add_argument("--max-recoveries", type=int, default=3, help="With --recover-uri (default 3)")
+    stream.add_argument("--wifi-connection", metavar="NAME",
+                        help="With --recover-uri: NetworkManager profile to re-join after each power cycle, "
+                             "e.g. 'Auto WiFi streaming example'")
+    stream.add_argument("--boot-wait-s", type=float, default=20.0,
+                        help="With --recover-uri: wait after power cycle before probing (default 20)")
     args = parser.parse_args(argv)
     try:
         if args.command == "aideck-record":
             from .acquisition.aideck import AIDeckStream, record_stream
             if args.frames is None and args.duration_s is None:
                 args.frames = 100
+            host = args.host or ("aideck.local" if args.protocol == "nanocockpit" else "192.168.4.1")
             if args.protocol == "nanocockpit":
-                client = AIDeckStream(args.host or "aideck.local", args.port, timeout_s=args.timeout_s,
-                                      send_replies=not args.no_replies)
+                def client():
+                    return AIDeckStream(host, args.port, timeout_s=args.timeout_s, send_replies=not args.no_replies)
             else:
                 from .acquisition.wifistreamer import WifiImageStream
-                client = WifiImageStream(args.host or "192.168.4.1", args.port, timeout_s=args.timeout_s)
-            summary = record_stream(client, args.output, max_frames=args.frames, duration_s=args.duration_s)
+
+                def client():
+                    return WifiImageStream(host, args.port, timeout_s=args.timeout_s)
+            recover, max_recoveries = None, 0
+            if args.recover_uri:
+                from .hardware.aideck_recovery import PowerCycleRecovery
+                recover = PowerCycleRecovery(args.recover_uri, host, wifi_connection=args.wifi_connection,
+                                             boot_wait_s=args.boot_wait_s)
+                max_recoveries = args.max_recoveries
+                print(f"Recovery enabled: up to {max_recoveries} power cycles via {args.recover_uri} "
+                      "(bench only; props off)")
+            summary = record_stream(client, args.output, max_frames=args.frames, duration_s=args.duration_s,
+                                    recover=recover, max_recoveries=max_recoveries)
             s = summary["stream"]
             print(f"{summary['frames_written']} frames to {args.output} ({summary['end_reason']}); "
                   f"recorder drops {summary['dropped_by_recorder']}")
+            if len(summary["sessions"]) > 1:
+                print(f"{len(summary['sessions'])} sessions, {summary['recoveries']} recoveries: "
+                      + ", ".join(f"{s['frames']} frames ({s['end_reason'].split(':')[0]})"
+                                  for s in summary["sessions"]))
             if args.protocol == "nanocockpit":
                 print(f"camera drops {s['dropped_by_camera']}, checksum failures {s['checksum_failures']}, "
                       f"aborted buffers {s['aborted_buffers']}")

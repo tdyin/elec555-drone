@@ -86,7 +86,16 @@ nmcli con up TY ifname wlp2s0                              # back to normal WiFi
 
 `--protocol wifi-img-streamer` (default) talks to `192.168.4.1:5000`.
 
-Known issue: the stream stops after 14-94 frames, and the deck then stops answering on WiFi (no ARP replies) with no console message; a Crazyflie power cycle recovers it. Laptop WiFi power saving is not the cause. This is upstream issue [aideck-gap8-examples #150](https://github.com/bitcraze/aideck-gap8-examples/issues/150) (2025-06 to 2026-10, many users, AP and station mode). It was never fixed in this streamer: Bitcraze closed it on 2026-10-19 recommending the NanoCockpit streamer (JTAG). Workarounds reported there: a delay in the GAP8 capture loop (`wifi-img-streamer.c`), or the LARICS UDP forks of the ESP32 firmware and GAP8 app ([ESP32](https://github.com/larics/aideck-esp-firmware-udp), [GAP8](https://github.com/larics/aideck-gap8-examples)), which need a Crazyflie firmware built with AI-deck WiFi settings. The NetworkManager profile `Auto WiFi streaming example` has autoconnect and power saving disabled so the laptop does not drop its normal WiFi on its own.
+Known issue: the stream stops after 14-94 frames, and the deck then stops answering on WiFi (no ARP replies) with no console message; a Crazyflie power cycle recovers it. Laptop WiFi power saving is not the cause. This is upstream issue [aideck-gap8-examples #150](https://github.com/bitcraze/aideck-gap8-examples/issues/150) (2025-06 to 2026-10, many users, AP and station mode). It was never fixed in this streamer: Bitcraze closed it on 2026-10-19 recommending the NanoCockpit streamer (JTAG). Workarounds reported there: a delay in the GAP8 capture loop (`wifi-img-streamer.c`), or the LARICS UDP forks of the ESP32 firmware and GAP8 app ([ESP32](https://github.com/larics/aideck-esp-firmware-udp), [GAP8](https://github.com/larics/aideck-gap8-examples)), which need a Crazyflie firmware built with AI-deck WiFi settings.
+
+For bench recording, `aideck-record` can recover from the freeze automatically: it power-cycles the whole Crazyflie over the radio, rejoins the deck's WiFi, waits for ping, and continues the same recording. Each freeze costs about 30 s. **Bench only, props off; never in flight.**
+
+```bash
+.venv/bin/drone-ranging aideck-record --output data/bench/<new-dir> --duration-s 180 \
+    --recover-uri radio://0/80/2M/E7E7E7E7E7 --wifi-connection "Auto WiFi streaming example"
+```
+
+`stream_summary.json` lists every session, why it ended, and how long each recovery took; frames carry `camera_settings.session`. Unplug the JTAG cable from the AI-deck first: with it attached on 2026-10-28, the deck's WiFi never came up and radio connections hung. The NetworkManager profile `Auto WiFi streaming example` has autoconnect and power saving disabled so the laptop does not drop its normal WiFi on its own.
 
 To return to NanoCockpit later: flash the Crazyflie release's ESP32 image (`cfloader flash firmware-cf2-2026.10.zip -w radio://0/80/2M`, or only the `bcAI:esp-fw` target), then the NanoCockpit GAP8 example over JTAG, as below.
 
