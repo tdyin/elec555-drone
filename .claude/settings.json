@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(.venv/bin/python -m pytest *)",
+      "Bash(.venv/bin/python -m pytest)",
+      "Bash(git status *)",
+      "Bash(git status)",
+      "Bash(git diff *)",
+      "Bash(git diff)",
+      "Bash(git log *)",
+      "Bash(git show *)",
+      "Bash(.venv/bin/drone-ranging replay *)",
+      "Bash(.venv/bin/drone-ranging demo *)",
+      "Bash(.venv/bin/drone-ranging simulate-live *)",
+      "Bash(.venv/bin/drone-ranging print-tag *)",
+      "Bash(.venv/bin/drone-ranging print-checkerboard *)"
+    ],
+    "ask": [
+      "Bash(*cfloader*)",
+      "Bash(*aideck-record*)",
+      "Bash(*hw-check*)",
+      "Bash(*nmcli*)",
+      "Bash(*PowerCycleRecovery*)",
+      "Bash(*stm_power_cycle*)",
+      "Bash(*power_switch*)",
+      "Bash(*PowerSwitch*)",
+      "Bash(*cflib*)",
+      "Bash(*radio://*)"
+    ],
+    "deny": [
+      "Bash(*drone-ranging fly*)",
+      "Bash(*drone_ranging.flight*)",
+      "Bash(*send_setpoint*)",
+      "Bash(*send_hover_setpoint*)",
+      "Bash(*take_off*)",
+      "Bash(*takeoff*)",
+      "Bash(git push --force*)",
+      "Bash(git push -f*)"
+    ]
+  }
+}

@@ -8,3 +8,4 @@ dist/
 /data/*/*
 !/data/*/.gitkeep
 /reports/*/
+.claude/settings.local.json
