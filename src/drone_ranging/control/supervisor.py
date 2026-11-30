@@ -9,6 +9,10 @@ the flight: any unacceptable measurement starts the landing timer, and only
 ``reacquire_s`` of continuously acceptable measurements cancels it. The operator can
 disengage only while the measurement is acceptable. Observation-only hovers that
 never entered TRACK do not land on target loss.
+
+With ``track_dropout_s > 0``, TRACK rides through short measurement gaps (the
+controller commands zero translation meanwhile); the landing timer still counts from
+the first unacceptable measurement.
 """
 from __future__ import annotations
 
@@ -87,15 +91,18 @@ class Supervisor:
         self._fresh_since: float | None = None
         self._loss_since: float | None = None
         self._engaged = False
+        self._dropout_since: float | None = None
         self._last_time: float | None = None
 
     def _go(self, state: FlightState, reason: str) -> Decision:
         previous, self.state = self.state, state
         if state == FlightState.TRACK:
             self._engaged = True
-        elif state != FlightState.HOLD:
-            self._loss_since = None
-            self._engaged = False
+        else:
+            self._dropout_since = None
+            if state != FlightState.HOLD:
+                self._loss_since = None
+                self._engaged = False
         return Decision(state, previous, reason, COMMAND[state])
 
     def step(self, now_s: float, health: Health, operator: OperatorInput,
@@ -149,8 +156,13 @@ class Supervisor:
             return self._go(state, "taking_off")
         if state == FlightState.TRACK:
             if not tracking_ready:
-                self._loss_since = now_s
+                since = now_s if self._dropout_since is None else self._dropout_since
+                if now_s - since < self.limits.track_dropout_s and not operator.disable_tracking:
+                    self._dropout_since = since
+                    return self._go(state, "vision_dropout")
+                self._loss_since = since
                 return self._go(FlightState.HOLD, "vision_lost")
+            self._dropout_since = None
             if operator.disable_tracking:
                 self._engaged = False
                 return self._go(FlightState.HOLD, "operator_disable_tracking")

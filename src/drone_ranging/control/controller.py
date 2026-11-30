@@ -37,6 +37,9 @@ class ControlLimits:
     command_period_s: float = 0.1
     vision_loss_land_s: float = 1.0
     reacquire_s: float = 0.5
+    # TRACK tolerates measurement gaps up to this long by commanding zero translation
+    # (hover in place) before falling back to HOLD; 0 = any gap leaves TRACK at once.
+    track_dropout_s: float = 0.0
     provenance: str = "DEVELOPMENT_PLAN initial limits; acceleration not yet measured"
     schema_version: int = 1
 
@@ -47,6 +50,9 @@ class ControlLimits:
                      "max_displacement_m", "min_depth_m", "max_depth_m", "max_bearing_deg",
                      "max_age_s", "command_period_s", "vision_loss_land_s", "reacquire_s"):
             _positive(getattr(self, name), name)
+        if isinstance(self.track_dropout_s, bool) or not np.isfinite(self.track_dropout_s) \
+                or not 0 <= self.track_dropout_s < self.vision_loss_land_s:
+            raise ValueError("track_dropout_s must be in [0, vision_loss_land_s)")
         if self.max_speed_mps > PLAN_MAX_SPEED_MPS:
             raise ValueError(f"max_speed_mps exceeds plan limit {PLAN_MAX_SPEED_MPS}")
         if self.max_displacement_m > PLAN_MAX_DISPLACEMENT_M:

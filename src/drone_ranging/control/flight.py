@@ -1,0 +1,309 @@
+"""Flight loop and command path (plan job F04/F05). Hardware-free; I/O is injected.
+
+``FlightSession`` runs the coordinator at its command period and turns supervisor
+intents into Crazyflie hover setpoints (body-frame velocity at an absolute Flow-deck
+height) through ``SetpointShaper``. Health, operator keys, measurements, and the
+commander are injected so every fault path can be exercised without a radio.
+
+Safety properties enforced here (tests in ``tests/test_flight.py``):
+* abort key -> stop setpoint (motors off) on the same tick, then exit;
+* stale/missing tag while engaged -> zero translation, then land after
+  ``vision_loss_land_s``;
+* link/telemetry loss, low battery, fence breach -> land;
+* takeoff that does not reach hover in time, or flight past ``max_flight_s`` -> land;
+* any exception in the loop -> stop setpoint.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+import math
+import time
+from typing import Callable, Iterable, Protocol
+
+from .controller import ControlLimits, Measurement
+from .coordinator import FlightCommand, FlightCoordinator
+from .mounting import CameraMount
+from .supervisor import AIRBORNE, FlightState, Health, OperatorInput, VehicleStatus
+
+HARD_MAX_HEIGHT_M = 0.6
+HARD_MAX_FENCE_M = 0.40
+
+
+@dataclass(frozen=True)
+class FlightEnvelope:
+    height_m: float = 0.40
+    climb_mps: float = 0.20
+    descend_mps: float = 0.15
+    touchdown_m: float = 0.05
+    settle_s: float = 1.0
+    hover_tolerance_m: float = 0.10
+    takeoff_timeout_s: float = 8.0
+    fence_m: float = 0.30          # horizontal distance from the takeoff point (state estimate)
+    ceiling_margin_m: float = 0.15
+    min_vbat_arm_v: float = 3.7
+    min_vbat_flight_v: float = 3.2
+    telemetry_timeout_s: float = 0.5
+    max_flight_s: float = 90.0
+    # Props-off bench tests: the state estimate never reaches hover height, so the
+    # hover check uses the commanded ramp only. Never set for real flight.
+    bench_props_off: bool = False
+
+    def __post_init__(self) -> None:
+        for name, value in asdict(self).items():
+            if name == "bench_props_off":
+                if type(value) is not bool:
+                    raise ValueError("bench_props_off must be a boolean")
+            elif isinstance(value, bool) or not math.isfinite(value) or value <= 0:
+                raise ValueError(f"{name} must be finite and positive")
+        if self.height_m > HARD_MAX_HEIGHT_M:
+            raise ValueError(f"height_m exceeds hard limit {HARD_MAX_HEIGHT_M}")
+        if self.fence_m > HARD_MAX_FENCE_M:
+            raise ValueError(f"fence_m exceeds hard limit {HARD_MAX_FENCE_M}")
+        if self.touchdown_m >= self.height_m:
+            raise ValueError("touchdown_m must be below height_m")
+
+
+@dataclass(frozen=True)
+class Setpoint:
+    kind: str  # hover | stop
+    vx: float = 0.0
+    vy: float = 0.0
+    z: float = 0.0
+
+
+class SetpointShaper:
+    """Maps supervisor command intents to hover/stop setpoints with height ramps."""
+
+    def __init__(self, envelope: FlightEnvelope):
+        self.envelope = envelope
+        self.z = 0.0
+        self.at_height_since: float | None = None
+        self.landed = True
+
+    def update(self, command: FlightCommand, dt_s: float) -> Setpoint:
+        e, kind = self.envelope, command.kind
+        dt_s = min(max(dt_s, 0.0), 0.5)
+        if kind == "stop":
+            self.z, self.landed, self.at_height_since = 0.0, True, None
+            return Setpoint("stop")
+        if kind == "land":
+            self.at_height_since = None
+            self.z = max(0.0, self.z - e.descend_mps * dt_s)
+            if self.z <= e.touchdown_m:
+                self.z, self.landed = 0.0, True
+                return Setpoint("stop")
+            return Setpoint("hover", z=self.z)
+        if kind in ("takeoff", "hold", "velocity"):
+            self.landed = False
+            if self.z < e.height_m:
+                self.z = min(e.height_m, self.z + e.climb_mps * dt_s)
+            if self.z >= e.height_m and self.at_height_since is None:
+                self.at_height_since = command.time_s
+            vx = vy = 0.0
+            if kind == "velocity" and command.velocity_body_mps is not None:
+                vx, vy = command.velocity_body_mps[0], command.velocity_body_mps[1]
+            return Setpoint("hover", vx, vy, self.z)
+        raise ValueError(f"Unknown command kind {kind!r}")
+
+    def vehicle_status(self, now_s: float, estimated_z_m: float | None) -> VehicleStatus:
+        e = self.envelope
+        settled = self.at_height_since is not None and now_s - self.at_height_since >= e.settle_s
+        if settled and not e.bench_props_off:
+            settled = (estimated_z_m is not None and math.isfinite(estimated_z_m)
+                       and abs(estimated_z_m - e.height_m) <= e.hover_tolerance_m)
+        return VehicleStatus(at_hover=settled, landed=self.landed)
+
+
+@dataclass(frozen=True)
+class Telemetry:
+    host_s: float
+    vbat_v: float | None
+    x_m: float | None
+    y_m: float | None
+    z_m: float | None
+
+
+def evaluate_health(now_s: float, telemetry: Telemetry | None, link_lost: bool,
+                    envelope: FlightEnvelope, origin_xy: tuple[float, float] | None,
+                    airborne: bool) -> tuple[Health, dict]:
+    fresh = telemetry is not None and 0 <= now_s - telemetry.host_s <= envelope.telemetry_timeout_s
+    link_ok = not link_lost and fresh
+    detail: dict = {"telemetry_fresh": fresh}
+    positioning_ok = battery_ok = in_boundary = False
+    if fresh:
+        values = (telemetry.x_m, telemetry.y_m, telemetry.z_m)
+        positioning_ok = all(v is not None and math.isfinite(v) for v in values)
+        threshold = envelope.min_vbat_flight_v if airborne else envelope.min_vbat_arm_v
+        battery_ok = telemetry.vbat_v is not None and telemetry.vbat_v >= threshold
+        if positioning_ok:
+            offset = 0.0 if origin_xy is None else math.hypot(telemetry.x_m - origin_xy[0],
+                                                              telemetry.y_m - origin_xy[1])
+            ceiling = envelope.height_m + envelope.ceiling_margin_m
+            in_boundary = offset <= envelope.fence_m and telemetry.z_m <= ceiling
+            detail.update(fence_offset_m=offset, z_m=telemetry.z_m)
+    return Health(link_ok, positioning_ok, battery_ok, in_boundary), detail
+
+
+KEYS = {
+    " ": "abort", "x": "abort", "\x1b": "abort",
+    "t": "takeoff", "e": "enable_tracking", "d": "disable_tracking", "l": "land", "q": "quit",
+}
+
+HELP = ("keys: SPACE/x/Esc = ABORT (motors off)  t = takeoff  e = enable tracking  "
+        "d = disable tracking  l = land  q = land and quit")
+
+
+class Commander(Protocol):
+    def send(self, setpoint: Setpoint) -> None: ...
+
+
+class FlightIO(Protocol):
+    """Everything the loop reads from the outside world."""
+
+    def keys(self) -> Iterable[str]: ...
+    def measurement(self) -> tuple[Measurement, dict]: ...
+    def telemetry(self) -> Telemetry | None: ...
+    def link_lost(self) -> bool: ...
+
+
+@dataclass
+class SessionResult:
+    end_reason: str
+    final_state: str
+    ticks: int
+    max_tick_overrun_s: float
+    transitions: list[dict] = field(default_factory=list)
+
+
+class _ShapingSink:
+    def __init__(self, shaper: SetpointShaper, commander: Commander):
+        self.shaper, self.commander = shaper, commander
+        self.last_time: float | None = None
+        self.last: Setpoint | None = None
+
+    def send(self, command: FlightCommand) -> None:
+        dt = 0.0 if self.last_time is None else command.time_s - self.last_time
+        self.last_time = command.time_s
+        self.last = self.shaper.update(command, dt)
+        self.commander.send(self.last)
+
+
+class FlightSession:
+    def __init__(self, limits: ControlLimits, mount: CameraMount, envelope: FlightEnvelope,
+                 io: FlightIO, commander: Commander, *, log: Callable[[dict], None] = lambda r: None,
+                 status: Callable[[str], None] = lambda s: None,
+                 clock: Callable[[], float] = time.monotonic,
+                 sleep: Callable[[float], None] = time.sleep, max_ticks: int | None = None):
+        self.limits, self.envelope, self.io, self.commander = limits, envelope, io, commander
+        self.shaper = SetpointShaper(envelope)
+        self.sink = _ShapingSink(self.shaper, commander)
+        self.coordinator = FlightCoordinator(limits, mount, self.sink)
+        self._log, self._status, self._clock, self._sleep = log, status, clock, sleep
+        self.max_ticks = max_ticks
+        self.origin_xy: tuple[float, float] | None = None
+        self._takeoff_since: float | None = None
+        self._airborne_since: float | None = None
+        self._pending_takeoff = self._quit = False
+
+    def _operator(self, now_s: float, keys: Iterable[str], state: FlightState) -> tuple[OperatorInput, list[str]]:
+        actions = [KEYS[k] for k in keys if k in KEYS]
+        requests: dict[str, bool] = {}
+        notes: list[str] = []
+        for action in actions:
+            if action == "abort":
+                requests["abort"] = True
+            elif action == "quit":
+                self._quit = True
+                requests["land"] = True
+            elif action == "takeoff":
+                self._pending_takeoff = True
+            else:
+                requests[action] = True
+        if self._pending_takeoff:
+            if state == FlightState.DISARMED:
+                requests["arm"] = True
+            elif state == FlightState.READY:
+                requests["takeoff"] = True
+                self._pending_takeoff = False
+            else:
+                self._pending_takeoff = False
+        if state == FlightState.TAKEOFF and self._takeoff_since is not None \
+                and now_s - self._takeoff_since > self.envelope.takeoff_timeout_s:
+            requests["land"] = True
+            notes.append("auto_land:takeoff_timeout")
+        if state in AIRBORNE and self._airborne_since is not None \
+                and now_s - self._airborne_since > self.envelope.max_flight_s:
+            requests["land"] = True
+            notes.append("auto_land:max_flight_time")
+        return OperatorInput(**requests), notes
+
+    def _stop(self) -> None:
+        try:
+            self.commander.send(Setpoint("stop"))
+        except Exception:  # noqa: BLE001 - best effort; the link may already be gone
+            pass
+
+    def run(self) -> SessionResult:
+        period = self.limits.command_period_s
+        ticks, overrun, transitions = 0, 0.0, []
+        end_reason = "unknown"
+        next_tick = self._clock()
+        try:
+            while True:
+                now = self._clock()
+                state = self.coordinator.supervisor.state
+                operator, notes = self._operator(now, list(self.io.keys()), state)
+                measurement, vision = self.io.measurement()
+                telemetry = self.io.telemetry()
+                airborne = state in AIRBORNE or state == FlightState.LAND
+                health, health_detail = evaluate_health(now, telemetry, self.io.link_lost(),
+                                                        self.envelope, self.origin_xy, airborne)
+                z = telemetry.z_m if telemetry is not None else None
+                vehicle = self.shaper.vehicle_status(now, z)
+                record = self.coordinator.tick(now, measurement, health, operator, vehicle)
+                new_state = FlightState(record["state"])
+                if new_state != state:
+                    transitions.append({"time_s": now, "from": state.value, "to": new_state.value,
+                                        "reason": record["reason"]})
+                    self._status(f"{state.value} -> {new_state.value} ({record['reason']})")
+                    if new_state == FlightState.READY and telemetry is not None \
+                            and telemetry.x_m is not None and telemetry.y_m is not None:
+                        self.origin_xy = (telemetry.x_m, telemetry.y_m)
+                    if new_state == FlightState.TAKEOFF:
+                        self._takeoff_since = self._airborne_since = now
+                    if new_state == FlightState.DISARMED:
+                        self._takeoff_since = self._airborne_since = None
+                        self.origin_xy = None
+                setpoint = self.sink.last if record["command"] != "none" else None
+                self._log({**record, "notes": notes, "vision": vision, "health_detail": health_detail,
+                           "telemetry": asdict(telemetry) if telemetry else None,
+                           "setpoint": asdict(setpoint) if setpoint else None})
+                ticks += 1
+                if new_state == FlightState.ABORT:
+                    self._stop()
+                    end_reason = "abort:" + record["reason"]
+                    break
+                if self._quit and new_state == FlightState.DISARMED:
+                    end_reason = "operator_quit"
+                    break
+                if self.max_ticks is not None and ticks >= self.max_ticks:
+                    end_reason = "max_ticks"
+                    break
+                next_tick += period
+                delay = next_tick - self._clock()
+                if delay < 0:
+                    overrun = max(overrun, -delay)
+                    next_tick = self._clock()
+                else:
+                    self._sleep(delay)
+        except KeyboardInterrupt:
+            self._stop()
+            end_reason = "abort:keyboard_interrupt"
+        except BaseException:
+            self._stop()
+            raise
+        finally:
+            if self.coordinator.supervisor.state in AIRBORNE | {FlightState.LAND}:
+                self._stop()
+        return SessionResult(end_reason, self.coordinator.supervisor.state.value, ticks, overrun,
+                             transitions)

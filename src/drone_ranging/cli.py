@@ -198,8 +198,48 @@ def main(argv: list[str] | None = None) -> int:
                              "e.g. 'Auto WiFi streaming example'")
     stream.add_argument("--boot-wait-s", type=float, default=20.0,
                         help="With --recover-uri: wait after power cycle before probing (default 20)")
+    fly = commands.add_parser("fly", help="Interactive flight (F05). Run by the operator only, with a spotter")
+    fly.add_argument("--uri", default="radio://0/80/2M/E7E7E7E7E7")
+    fly.add_argument("--output", type=Path, required=True, help="New directory for the flight log")
+    fly.add_argument("--limits", type=Path, default=Path("configs/control.json"))
+    fly.add_argument("--mount", type=Path, required=True,
+                     help="Camera mount JSON; tracking stays disabled unless it is marked verified (F01)")
+    fly.add_argument("--height-m", type=float, default=0.40)
+    fly.add_argument("--max-flight-s", type=float, default=90.0)
+    fly.add_argument("--fence-m", type=float, default=0.30)
+    vision = fly.add_mutually_exclusive_group(required=True)
+    vision.add_argument("--no-vision", action="store_true", help="Hover only (G2); tracking impossible")
+    vision.add_argument("--calibration", type=Path, help="Camera calibration (JPEG QVGA mode)")
+    fly.add_argument("--config", type=Path, default=Path("configs/ranging.json"))
+    fly.add_argument("--host", default="192.168.4.1")
+    fly.add_argument("--port", type=int, default=5000)
+    fly.add_argument("--receive-delay-bound-ms", type=float,
+                     help="Measured capture-to-receive bound; required with --calibration")
+    fly.add_argument("--dry-run", action="store_true", help="Connect and run the loop but send no setpoints")
+    fly.add_argument("--bench-props-off", action="store_true",
+                     help="Props-off bench test: hover check uses the commanded ramp. Never for flight")
     args = parser.parse_args(argv)
     try:
+        if args.command == "fly":
+            from .control.controller import ControlLimits
+            from .control.flight import FlightEnvelope
+            from .control.mounting import CameraMount
+            from .hardware.flight_io import run_flight
+            camera = None
+            if args.calibration is not None:
+                if args.receive_delay_bound_ms is None:
+                    raise ValueError("--receive-delay-bound-ms is required with --calibration")
+                camera = {"host": args.host, "port": args.port, "calibration": args.calibration,
+                          "config": args.config, "receive_delay_bound_s": args.receive_delay_bound_ms / 1e3}
+            mount = CameraMount.load(args.mount)
+            if not mount.verified and camera is not None:
+                print("warning: mount not verified; tracking will be refused", file=sys.stderr)
+            envelope = FlightEnvelope(height_m=args.height_m, max_flight_s=args.max_flight_s,
+                                      fence_m=args.fence_m, bench_props_off=args.bench_props_off)
+            summary = run_flight(uri=args.uri, output=args.output, limits=ControlLimits.load(args.limits),
+                                 mount=mount, envelope=envelope, camera_args=camera, dry_run=args.dry_run)
+            print(f"\nend: {summary['end_reason']}; log in {args.output}")
+            return 0 if summary["end_reason"] in ("operator_quit", "not_confirmed") else 6
         if args.command == "aideck-record":
             from .acquisition.aideck import AIDeckStream, record_stream
             if args.frames is None and args.duration_s is None:
