@@ -18,7 +18,7 @@ import tty
 from ..acquisition.latest import LatestFrameSlot
 from ..config import Calibration, RangingConfig
 from ..control.controller import Measurement
-from ..control.flight import Setpoint, Telemetry
+from ..control.flight import POST_STOP_STREAM_S, Setpoint, Telemetry
 from ..perception.live import AgePolicy, LiveRangingWorker
 from ..perception.pipeline import RangingPipeline
 from .crazyflie_check import _connect
@@ -55,6 +55,8 @@ class CrazyflieLink:
         config = LogConfig(name="flight", period_in_ms=period_ms)
         for name in TELEMETRY_VARS:
             config.add_variable(name, "float")
+        config.add_variable("supervisor.info", "uint16_t")
+        config.add_variable("motor.m1", "uint16_t")
         config.data_received_cb.add_callback(self._on_log)
         self.cf.log.add_config(config)
         config.start()
@@ -68,7 +70,8 @@ class CrazyflieLink:
 
     def _on_log(self, _timestamp, data, _block) -> None:
         t = Telemetry(time.monotonic(), data.get("pm.vbat"), data.get("stateEstimate.x"),
-                      data.get("stateEstimate.y"), data.get("stateEstimate.z"))
+                      data.get("stateEstimate.y"), data.get("stateEstimate.z"),
+                      data.get("supervisor.info"), data.get("motor.m1"))
         with self._lock:
             self._telemetry = t
 
@@ -94,8 +97,13 @@ class CrazyflieLink:
 
     def close(self) -> None:
         try:
-            if self.send_motors:
-                self.cf.commander.send_stop_setpoint()
+            if self.send_motors and not self.link_lost():
+                # Stream stops past the firmware's 2 s flying hysteresis so it lands in
+                # Landed rather than Locked (see control.flight.POST_STOP_STREAM_S).
+                end = time.monotonic() + POST_STOP_STREAM_S
+                while time.monotonic() < end:
+                    self.cf.commander.send_stop_setpoint()
+                    time.sleep(0.1)
                 if self._armed:
                     self.cf.supervisor.send_arming_request(False)
         except Exception:  # noqa: BLE001 - best effort on a dying link
@@ -249,8 +257,12 @@ def run_flight(*, uri: str, output: Path, limits, mount, envelope, camera_args: 
                 z = f"{t['z_m']:.2f}" if t.get("z_m") is not None else "--"
                 vb = f"{t['vbat_v']:.2f}" if t.get("vbat_v") is not None else "--"
                 vel = record["bounded_mps"] or 0.0
+                m1 = t.get("motor_m1")
+                info = t.get("supervisor_info")
+                fw = "--" if info is None else ("LOCKED" if info & 0x40 else f"0x{info:03x}")
                 progress(f"\r{record['state']:<8} vision={str(v.get('state')):<7} Z={depth} age={age}ms "
-                         f"v={vel:+.3f} z={z} vbat={vb} {record['reason']}\r")
+                         f"v={vel:+.3f} z={z} vbat={vb} m1={m1 if m1 is not None else '--'} fw={fw} "
+                         f"{record['reason']}\r")
 
         progress(HELP + ("  [DRY RUN: no setpoints sent]" if dry_run else ""))
         session = FlightSession(limits, mount, envelope, LiveFlightIO(keys, camera, link), link,

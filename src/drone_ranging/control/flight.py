@@ -27,6 +27,12 @@ from .supervisor import AIRBORNE, FlightState, Health, OperatorInput, VehicleSta
 
 HARD_MAX_HEIGHT_M = 0.6
 HARD_MAX_FENCE_M = 0.40
+# The Crazyflie firmware counts as "flying" for 2 s after the motors were above idle, and
+# locks (reboot required) if setpoints stop for 2 s while flying. After any stop we keep
+# streaming stop setpoints past that window so it settles in Landed, not Locked.
+POST_STOP_STREAM_S = 3.0
+# supervisor.info bits (crazyflie-firmware supervisor.c)
+SUPERVISOR_TUMBLED, SUPERVISOR_LOCKED, SUPERVISOR_CRASHED = 0x20, 0x40, 0x80
 
 
 @dataclass(frozen=True)
@@ -121,6 +127,8 @@ class Telemetry:
     x_m: float | None
     y_m: float | None
     z_m: float | None
+    supervisor_info: int | None = None
+    motor_m1: int | None = None
 
 
 def evaluate_health(now_s: float, telemetry: Telemetry | None, link_lost: bool,
@@ -141,7 +149,12 @@ def evaluate_health(now_s: float, telemetry: Telemetry | None, link_lost: bool,
             ceiling = envelope.height_m + envelope.ceiling_margin_m
             in_boundary = offset <= envelope.fence_m and telemetry.z_m <= ceiling
             detail.update(fence_offset_m=offset, z_m=telemetry.z_m)
-    return Health(link_ok, positioning_ok, battery_ok, in_boundary), detail
+    firmware_ok = True
+    if fresh and telemetry.supervisor_info is not None:
+        bad = SUPERVISOR_TUMBLED | SUPERVISOR_LOCKED | SUPERVISOR_CRASHED
+        firmware_ok = not telemetry.supervisor_info & bad
+        detail["supervisor_info"] = telemetry.supervisor_info
+    return Health(link_ok, positioning_ok, battery_ok, in_boundary, firmware_ok), detail
 
 
 KEYS = {
@@ -204,6 +217,7 @@ class FlightSession:
         self._takeoff_since: float | None = None
         self._airborne_since: float | None = None
         self._pending_takeoff = self._quit = False
+        self._last_stop_s: float | None = None
 
     def _operator(self, now_s: float, keys: Iterable[str], state: FlightState) -> tuple[OperatorInput, list[str]]:
         actions = [KEYS[k] for k in keys if k in KEYS]
@@ -238,10 +252,16 @@ class FlightSession:
         return OperatorInput(**requests), notes
 
     def _stop(self) -> None:
-        try:
-            self.commander.send(Setpoint("stop"))
-        except Exception:  # noqa: BLE001 - best effort; the link may already be gone
-            pass
+        """Stop motors now, then keep streaming stops so the firmware does not lock."""
+        end = self._clock() + POST_STOP_STREAM_S
+        while True:
+            try:
+                self.commander.send(Setpoint("stop"))
+            except Exception:  # noqa: BLE001 - best effort; the link may already be gone
+                return
+            if self._clock() >= end:
+                return
+            self._sleep(0.1)
 
     def run(self) -> SessionResult:
         period = self.limits.command_period_s
@@ -275,6 +295,13 @@ class FlightSession:
                         self._takeoff_since = self._airborne_since = None
                         self.origin_xy = None
                 setpoint = self.sink.last if record["command"] != "none" else None
+                if setpoint is not None and setpoint.kind == "stop":
+                    self._last_stop_s = now
+                elif setpoint is not None:
+                    self._last_stop_s = None
+                elif self._last_stop_s is not None and now - self._last_stop_s < POST_STOP_STREAM_S:
+                    setpoint = Setpoint("stop")
+                    self.commander.send(setpoint)
                 self._log({**record, "notes": notes, "vision": vision, "health_detail": health_detail,
                            "telemetry": asdict(telemetry) if telemetry else None,
                            "setpoint": asdict(setpoint) if setpoint else None})
@@ -283,9 +310,11 @@ class FlightSession:
                     self._stop()
                     end_reason = "abort:" + record["reason"]
                     break
-                if self._quit and new_state == FlightState.DISARMED:
+                if self._quit and new_state == FlightState.DISARMED and self._last_stop_s is None:
                     end_reason = "operator_quit"
                     break
+                if self._last_stop_s is not None and now - self._last_stop_s >= POST_STOP_STREAM_S:
+                    self._last_stop_s = None
                 if self.max_ticks is not None and ticks >= self.max_ticks:
                     end_reason = "max_ticks"
                     break
@@ -302,8 +331,7 @@ class FlightSession:
         except BaseException:
             self._stop()
             raise
-        finally:
-            if self.coordinator.supervisor.state in AIRBORNE | {FlightState.LAND}:
-                self._stop()
-        return SessionResult(end_reason, self.coordinator.supervisor.state.value, ticks, overrun,
-                             transitions)
+        final = self.coordinator.supervisor.state.value
+        if end_reason == "abort:keyboard_interrupt":
+            final = FlightState.ABORT.value
+        return SessionResult(end_reason, final, ticks, overrun, transitions)

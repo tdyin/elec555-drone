@@ -46,12 +46,14 @@ class Health:
     positioning_ok: bool
     battery_ok: bool
     in_boundary: bool
+    firmware_ok: bool = True  # Crazyflie supervisor not locked/crashed/tumbled
 
     def faults(self) -> list[str]:
         return [name for name, ok in (("link_lost", self.link_ok),
                                       ("positioning_invalid", self.positioning_ok),
                                       ("battery_low", self.battery_ok),
-                                      ("boundary_violation", self.in_boundary)) if not ok]
+                                      ("boundary_violation", self.in_boundary),
+                                      ("firmware_locked", self.firmware_ok)) if not ok]
 
 
 @dataclass(frozen=True)

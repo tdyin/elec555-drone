@@ -283,3 +283,90 @@ def test_supervisor_dropout_counts_landing_timer_from_first_loss():
     assert sup.step(1.3, ok, OperatorInput(), hover, False).reason == "vision_dropout"
     assert sup.step(1.5, ok, OperatorInput(), hover, False).state == FlightState.HOLD
     assert sup.step(2.0, ok, OperatorInput(), hover, False).state == FlightState.LAND
+
+
+# --- Firmware lock regression (props-off runs 02/03 never spun: firmware Locked after run 01) ---
+
+def stop_times(cmd_log):
+    return [t for t, sp in cmd_log if sp.kind == "stop"]
+
+
+class TimedCommander(FakeCommander):
+    def __init__(self, clock):
+        super().__init__()
+        self.clock, self.timed = clock, []
+
+    def send(self, setpoint):
+        super().send(setpoint)
+        self.timed.append((self.clock(), setpoint))
+
+
+def timed_session(script, *, max_ticks=600):
+    clock = Clock()
+    io = FakeIO(clock, script)
+    commander = TimedCommander(clock)
+    io.commander = commander
+    log = []
+    s = FlightSession(LIMITS, MOUNT, ENV, io, commander, log=log.append, clock=clock,
+                      sleep=clock.sleep, max_ticks=max_ticks)
+    commander.session = s
+    return s, io, commander, log
+
+
+def assert_stop_stream(times):
+    from drone_ranging.control.flight import POST_STOP_STREAM_S
+    assert times and times[-1] - times[0] >= POST_STOP_STREAM_S - 0.1
+    gaps = [b - a for a, b in zip(times, times[1:])]
+    assert max(gaps) <= 0.2  # well inside the firmware's 0.5 s/2 s watchdogs
+
+
+def test_abort_streams_stops_past_firmware_flying_window():
+    s, io, cmd, log = timed_session({0: {"keys": ["t"]}, 60: {"keys": [" "]}})
+    s.run()
+    assert_stop_stream(stop_times(cmd.timed))
+
+
+def test_landing_streams_stops_before_quitting():
+    s, io, cmd, log = timed_session({0: {"keys": ["t"]}, 60: {"keys": ["q"]}})
+    result = s.run()
+    assert result.end_reason == "operator_quit"
+    assert_stop_stream(stop_times(cmd.timed))
+    assert cmd.sent[-1].kind == "stop"
+
+
+def test_keyboard_interrupt_reports_abort_and_streams_stops():
+    s, io, cmd, log = timed_session({0: {"keys": ["t"]}}, max_ticks=100)
+    original, calls = io.measurement, {"n": 0}
+
+    def measurement():
+        calls["n"] += 1
+        if calls["n"] == 40:
+            raise KeyboardInterrupt
+        return original()
+    io.measurement = measurement
+    result = s.run()
+    assert result.final_state == "ABORT"
+    assert_stop_stream(stop_times(cmd.timed))
+
+
+def test_locked_firmware_refuses_arming():
+    class LockedIO(FakeIO):
+        def telemetry(self):
+            t = super().telemetry()
+            return replace(t, supervisor_info=0x40 | 0x04)
+    clock = Clock()
+    io = LockedIO(clock, {0: {"keys": ["t"]}})
+    cmd = FakeCommander()
+    io.commander = cmd
+    log = []
+    s = FlightSession(LIMITS, MOUNT, ENV, io, cmd, log=log.append, clock=clock, sleep=clock.sleep,
+                      max_ticks=10)
+    s.run()
+    assert set(states(log)) == {"DISARMED"} and not cmd.sent
+    assert any("firmware_locked" in r["reason"] for r in log)
+
+
+def test_firmware_lock_in_air_lands():
+    t = Telemetry(1.0, 4.0, 0.0, 0.0, 0.4, supervisor_info=0x80)
+    health, _ = evaluate_health(1.0, t, False, ENV, None, True)
+    assert not health.firmware_ok and "firmware_locked" in health.faults()
