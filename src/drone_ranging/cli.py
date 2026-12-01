@@ -198,6 +198,19 @@ def main(argv: list[str] | None = None) -> int:
                              "e.g. 'Auto WiFi streaming example'")
     stream.add_argument("--boot-wait-s", type=float, default=20.0,
                         help="With --recover-uri: wait after power cycle before probing (default 20)")
+    prev = commands.add_parser("aideck-preview", help="Live camera view in a browser window with "
+                               "checkerboard or AprilTag overlay (bench aiming aid)")
+    prev.add_argument("--host", default="192.168.4.1")
+    prev.add_argument("--port", type=int, default=5000)
+    prev.add_argument("--http-port", type=int, default=8000)
+    prev.add_argument("--checkerboard", metavar="COLSxROWS", help="Inner corners, e.g. 7x5")
+    prev.add_argument("--calibration", type=Path, help="Show AprilTag ranging (needs --config)")
+    prev.add_argument("--config", type=Path, default=Path("configs/ranging.json"))
+    prev.add_argument("--record", type=Path, help="Checkerboard mode: new recording of detected frames")
+    prev.add_argument("--duration-s", type=float)
+    prev.add_argument("--recover-uri", metavar="URI", help="BENCH ONLY: power-cycle recovery on freeze")
+    prev.add_argument("--wifi-connection", metavar="NAME")
+    prev.add_argument("--max-recoveries", type=int, default=5)
     fly = commands.add_parser("fly", help="Interactive flight (F05). Run by the operator only, with a spotter")
     fly.add_argument("--uri", default="radio://0/80/2M/E7E7E7E7E7")
     fly.add_argument("--output", type=Path, required=True, help="New directory for the flight log")
@@ -220,6 +233,26 @@ def main(argv: list[str] | None = None) -> int:
                      help="Props-off bench test: hover check uses the commanded ramp. Never for flight")
     args = parser.parse_args(argv)
     try:
+        if args.command == "aideck-preview":
+            from .acquisition.preview import Annotator, Preview
+            from .acquisition.wifistreamer import WifiImageStream
+            board = pipeline = None
+            if args.checkerboard:
+                cols, rows = (int(v) for v in args.checkerboard.lower().split("x"))
+                board = CheckerboardSpec(cols, rows, 0.01)
+            elif args.calibration:
+                pipeline = RangingPipeline(Calibration.load(args.calibration), RangingConfig.load(args.config))
+            if args.record and board is None:
+                raise ValueError("--record needs --checkerboard")
+            recover = None
+            if args.recover_uri:
+                from .hardware.aideck_recovery import PowerCycleRecovery
+                recover = PowerCycleRecovery(args.recover_uri, args.host, wifi_connection=args.wifi_connection)
+            preview = Preview(lambda: WifiImageStream(args.host, args.port, timeout_s=3.0),
+                              Annotator(board, pipeline), port=args.http_port, record=args.record,
+                              recover=recover, max_recoveries=args.max_recoveries if recover else 0)
+            print(dumps(preview.run(args.duration_s)))
+            return 0
         if args.command == "fly":
             from .control.controller import ControlLimits
             from .control.flight import FlightEnvelope
