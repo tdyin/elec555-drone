@@ -66,3 +66,15 @@ def test_page_script_keys_match_server_keys():
     script = re.search(r"<script>(.*)</script>", html, re.S).group(1)
     for key in BROWSER_KEYS:
         assert repr(key) in script or f'"{key}"' in script or f"'{key}'" in script
+
+
+def test_link_lost_detected_without_cflib_callbacks():
+    # cflib can clear cf.link and then fail before calling our callbacks.
+    import threading
+    from drone_ranging.hardware.flight_io import CrazyflieLink
+    link = CrazyflieLink.__new__(CrazyflieLink)
+    link._lost, link.lost_messages = threading.Event(), []
+    link.cf = type("CF", (), {"link": object()})()
+    assert not link.link_lost()
+    link.cf.link = None
+    assert link.link_lost() and link.lost_messages

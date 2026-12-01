@@ -83,6 +83,14 @@ class CrazyflieLink:
             return self._telemetry
 
     def link_lost(self) -> bool:
+        # cflib clears cf.link before running its disconnect callbacks, and those callbacks
+        # can abort early (cflib 0.1.34: a link error raised in the ping thread makes
+        # link_statistics.stop() join itself -> RuntimeError, so our callbacks never run;
+        # seen in f06-vis-02). Check the link object directly as well.
+        if self.cf.link is None:
+            if not self._lost.is_set():
+                self.lost_messages.append("cf.link is None (link error; callbacks may not have run)")
+                self._lost.set()
         return self._lost.is_set()
 
     def send(self, setpoint: Setpoint) -> None:
