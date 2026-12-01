@@ -213,6 +213,14 @@ def main(argv: list[str] | None = None) -> int:
     prev.add_argument("--recover-uri", metavar="URI", help="BENCH ONLY: power-cycle recovery on freeze")
     prev.add_argument("--wifi-connection", metavar="NAME")
     prev.add_argument("--max-recoveries", type=int, default=5)
+    lat = commands.add_parser("aideck-latency", help="Measure an upper bound on camera capture-to-receive "
+                              "delay by filming a clock-driven tag on the laptop screen (C02)")
+    lat.add_argument("--host", default="192.168.4.1")
+    lat.add_argument("--port", type=int, default=5000)
+    lat.add_argument("--output", type=Path, required=True, help="New directory")
+    lat.add_argument("--duration-s", type=float, default=30.0)
+    lat.add_argument("--start-delay-s", type=float, default=15.0, help="Time to go full screen and aim")
+    lat.add_argument("--http-port", type=int, default=8001)
     fly = commands.add_parser("fly", help="Interactive flight (F05). Run by the operator only, with a spotter")
     fly.add_argument("--uri", default="radio://0/80/2M/E7E7E7E7E7")
     fly.add_argument("--output", type=Path, required=True, help="New directory for the flight log")
@@ -253,6 +261,14 @@ def main(argv: list[str] | None = None) -> int:
                               recover=recover, max_recoveries=args.max_recoveries if recover else 0)
             print(dumps(preview.run(args.duration_s)))
             return 0
+        if args.command == "aideck-latency":
+            from .acquisition.wifistreamer import WifiImageStream
+            from .hardware.latency import measure
+            summary = measure(WifiImageStream(args.host, args.port, timeout_s=5.0), args.output,
+                              duration_s=args.duration_s, start_delay_s=args.start_delay_s,
+                              http_port=args.http_port)
+            print(dumps(summary))
+            return 0 if summary.get("decoded") else 4
         if args.command == "fly":
             from .control.controller import ControlLimits
             from .control.flight import FlightEnvelope
