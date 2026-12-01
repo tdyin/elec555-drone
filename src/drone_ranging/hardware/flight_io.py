@@ -104,7 +104,10 @@ class CrazyflieLink:
             # No-op on firmware that auto-arms; required where arming is manual.
             self.cf.supervisor.send_arming_request(True)
             self._armed = True
-        commander.send_hover_setpoint(setpoint.vx, setpoint.vy, 0.0, setpoint.z)
+        if setpoint.kind == "position":
+            commander.send_position_setpoint(setpoint.x, setpoint.y, setpoint.z, 0.0)
+        else:
+            commander.send_hover_setpoint(setpoint.vx, setpoint.vy, 0.0, setpoint.z)
 
     def close(self) -> None:
         try:

@@ -107,9 +107,35 @@ def test_tracking_moves_toward_setpoint_and_respects_speed_limit():
     s, io, cmd, log = session({0: {"keys": ["t"]}, 60: {"keys": ["e"]}}, max_ticks=120)
     s.run()
     assert "TRACK" in states(log)
-    vx = [sp.vx for sp in cmd.sent if sp.kind == "hover"]
+    moving = [sp for sp in cmd.sent if sp.kind == "position"]
+    vx = [sp.vx for sp in moving]
     assert max(vx) > 0  # target farther than 0.75 m -> move forward (body +x)
     assert max(abs(v) for v in vx) <= LIMITS.max_speed_mps + 1e-9
+    # The position reference advances forward, no faster than the speed limit allows.
+    xs = [sp.x for sp in moving]
+    assert xs[-1] > xs[0]
+    period = LIMITS.command_period_s
+    assert all(b - a <= LIMITS.max_speed_mps * period + 1e-9 for a, b in zip(xs, xs[1:]))
+    assert xs[-1] - xs[0] <= LIMITS.max_displacement_m + 1e-9
+
+
+def test_hold_sends_position_setpoints_at_takeoff_point():
+    # Velocity-only hover drifted ~0.3 m in 20 s (g2-hover-01, g4-01); hold a position instead.
+    s, io, cmd, log = session({0: {"keys": ["t"], "xy": (0.05, -0.02)}, 80: {"keys": ["q"]}})
+    s.run()
+    airborne = [sp for sp in cmd.sent if sp.kind != "stop"]
+    assert airborne and all(sp.kind == "position" for sp in airborne)
+    assert all((sp.x, sp.y) == (0.05, -0.02) for sp in airborne)
+
+
+def test_without_position_at_arming_falls_back_to_hover():
+    shaper = SetpointShaper(ENV)
+    sp = shaper.update(FlightCommand(0.0, "takeoff"), 0.1)
+    assert sp.kind == "hover" and sp.x is None
+    shaper.set_reference((0.0, 0.0))
+    assert shaper.update(FlightCommand(0.1, "takeoff"), 0.1).kind == "position"
+    shaper.update(FlightCommand(0.2, "stop"), 0.1)
+    assert shaper.ref_xy is None  # a new flight needs a new reference
 
 
 def test_abort_key_stops_motors_immediately_and_exits():

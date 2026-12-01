@@ -76,34 +76,54 @@ class FlightEnvelope:
 
 @dataclass(frozen=True)
 class Setpoint:
-    kind: str  # hover | stop
+    kind: str  # position | hover | stop
     vx: float = 0.0
     vy: float = 0.0
     z: float = 0.0
+    x: float | None = None  # position kind: Flow-estimate reference, yaw held at 0
+    y: float | None = None
 
 
 class SetpointShaper:
-    """Maps supervisor command intents to hover/stop setpoints with height ramps."""
+    """Maps supervisor command intents to position/stop setpoints with height ramps.
+
+    Velocity-only hover setpoints have no position memory, so a trim bias becomes drift
+    (g2-hover-01 and g4-01: ~0.3 m forward in 20 s at vx = 0). With a horizontal
+    reference the firmware position loop removes the bias; commanded velocities move
+    the reference instead. Without a reference (no position at arming) it falls back
+    to hover setpoints.
+    """
 
     def __init__(self, envelope: FlightEnvelope):
         self.envelope = envelope
         self.z = 0.0
         self.at_height_since: float | None = None
         self.landed = True
+        self.ref_xy: tuple[float, float] | None = None
+
+    def set_reference(self, xy: tuple[float, float] | None) -> None:
+        self.ref_xy = xy
+
+    def _out(self, vx: float, vy: float) -> Setpoint:
+        if self.ref_xy is None:
+            return Setpoint("hover", vx, vy, self.z)
+        return Setpoint("position", vx, vy, self.z, self.ref_xy[0], self.ref_xy[1])
 
     def update(self, command: FlightCommand, dt_s: float) -> Setpoint:
         e, kind = self.envelope, command.kind
         dt_s = min(max(dt_s, 0.0), 0.5)
         if kind == "stop":
             self.z, self.landed, self.at_height_since = 0.0, True, None
+            self.ref_xy = None
             return Setpoint("stop")
         if kind == "land":
             self.at_height_since = None
             self.z = max(0.0, self.z - e.descend_mps * dt_s)
             if self.z <= e.touchdown_m:
                 self.z, self.landed = 0.0, True
+                self.ref_xy = None
                 return Setpoint("stop")
-            return Setpoint("hover", z=self.z)
+            return self._out(0.0, 0.0)
         if kind in ("takeoff", "hold", "velocity"):
             self.landed = False
             if self.z < e.height_m:
@@ -113,7 +133,10 @@ class SetpointShaper:
             vx = vy = 0.0
             if kind == "velocity" and command.velocity_body_mps is not None:
                 vx, vy = command.velocity_body_mps[0], command.velocity_body_mps[1]
-            return Setpoint("hover", vx, vy, self.z)
+            if self.ref_xy is not None:
+                # Body frame == world frame: the Kalman reset zeroes yaw and setpoints hold it at 0.
+                self.ref_xy = (self.ref_xy[0] + vx * dt_s, self.ref_xy[1] + vy * dt_s)
+            return self._out(vx, vy)
         raise ValueError(f"Unknown command kind {kind!r}")
 
     def vehicle_status(self, now_s: float, estimated_z_m: float | None) -> VehicleStatus:
@@ -321,6 +344,7 @@ class FlightSession:
                     if new_state == FlightState.READY and telemetry is not None \
                             and telemetry.x_m is not None and telemetry.y_m is not None:
                         self.origin_xy = (telemetry.x_m, telemetry.y_m)
+                        self.shaper.set_reference(self.origin_xy)
                     if new_state == FlightState.TAKEOFF:
                         self._takeoff_since = self._airborne_since = now
                     if new_state == FlightState.DISARMED:
