@@ -48,9 +48,9 @@ setInterval(async()=>{{try{{const r=await (await fetch('/status')).json();
  st.style.color=col; cam.style.borderColor=col;
  st.textContent=(r.phase==='aim'?'AIMING - measuring starts in '+r.remaining_s+' s':
    r.phase==='measure'?'MEASURING - '+r.remaining_s+' s left (hold still)':'DONE - see terminal')+
-   '\nreading tag: '+Math.round(100*r.recent_decode_rate)+'% of recent frames'+
-   '\nframes '+r.frames+'  decoded '+r.decoded+(r.last_bound_ms!=null?'  last bound '+Math.round(r.last_bound_ms)+' ms':'')+
-   (r.end_reason?'\n'+r.end_reason:'');}}catch(e){{}}}},300);
+   '\\nreading tag: '+Math.round(100*r.recent_decode_rate)+'% of recent frames'+
+   '\\nframes '+r.frames+'  decoded '+r.decoded+(r.last_bound_ms!=null?'  last bound '+Math.round(r.last_bound_ms)+' ms':'')+
+   (r.end_reason?'\\n'+r.end_reason:'');}}catch(e){{}}}},300);
 </script></body></html>""".encode()
 
 
