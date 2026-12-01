@@ -148,12 +148,20 @@ def test_link_loss_lands():
 
 
 def test_low_battery_lands_and_blocks_arming():
-    s, io, cmd, log = session({0: {"keys": ["t"]}, 40: {"vbat": 3.1}}, max_ticks=80)
+    s, io, cmd, log = session({0: {"keys": ["t"]}, 40: {"vbat": 2.9}}, max_ticks=80)
     s.run()
-    assert log[40]["state"] == "LAND" and "battery_low" in log[40]["reason"]
-    s, io, cmd, log = session({0: {"vbat": 3.8, "keys": ["t"]}}, max_ticks=5)
+    land = first_tick(log, "LAND")
+    assert 50 <= land <= 51 and "battery_low" in log[land]["reason"]  # debounced ~1 s
+    s, io, cmd, log = session({0: {"vbat": 3.7, "keys": ["t"]}}, max_ticks=5)
     s.run()
     assert set(states(log)) == {"DISARMED"} and not cmd.sent
+
+
+def test_brief_in_flight_sag_does_not_land():
+    # Spin-up/climb dips below min_vbat_flight_v recover within a second.
+    s, io, cmd, log = session({0: {"keys": ["t"]}, 40: {"vbat": 2.9}, 45: {"vbat": 3.5}}, max_ticks=80)
+    s.run()
+    assert "LAND" not in states(log)[:79]
 
 
 def test_fence_breach_lands():
@@ -377,13 +385,13 @@ def test_locked_firmware_refuses_arming():
 def test_refused_arm_is_not_retried_when_battery_recovers():
     # f06-vis-01: 't' refused at 3.78 V kept requesting arm every tick; a voltage rebound
     # would then have started the motors with no operator action.
-    s, io, cmd, log = session({0: {"vbat": 3.8, "keys": ["t"]}, 20: {"vbat": 4.1}}, max_ticks=60)
+    s, io, cmd, log = session({0: {"vbat": 3.7, "keys": ["t"]}, 20: {"vbat": 4.1}}, max_ticks=60)
     s.run()
     assert set(states(log)) == {"DISARMED"} and not cmd.sent
     assert sum(r["operator"]["arm"] for r in log) == 1
     assert any("takeoff_cancelled:arm_refused" in r["notes"] for r in log)
     # A new key press after the recovery works normally.
-    s, io, cmd, log = session({0: {"vbat": 3.8, "keys": ["t"]}, 20: {"vbat": 4.1, "keys": ["t"]}},
+    s, io, cmd, log = session({0: {"vbat": 3.7, "keys": ["t"]}, 20: {"vbat": 4.1, "keys": ["t"]}},
                               max_ticks=80)
     s.run()
     assert "HOLD" in states(log)

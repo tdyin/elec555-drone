@@ -15,7 +15,7 @@ Safety properties enforced here (tests in ``tests/test_flight.py``):
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 import math
 import time
 from typing import Callable, Iterable, Protocol
@@ -46,8 +46,13 @@ class FlightEnvelope:
     takeoff_timeout_s: float = 8.0
     fence_m: float = 0.30          # horizontal distance from the takeoff point (state estimate)
     ceiling_margin_m: float = 0.15
-    min_vbat_arm_v: float = 3.9   # g2-hover-01: 3.70 V at rest sagged to 3.21 V at spin-up
-    min_vbat_flight_v: float = 3.2
+    # At rest before arming. g2-hover-01: 3.99 V at rest -> 3.58 V in hover, then ~-0.01 V/s.
+    min_vbat_arm_v: float = 3.8
+    # Under load, in the air. 3.0 V is the usual 1S LiPo load cutoff (and the firmware's
+    # critical level); below it thrust fades and the cell is damaged. Must stay low for
+    # low_vbat_s so spin-up and climb dips do not land the vehicle.
+    min_vbat_flight_v: float = 3.0
+    low_vbat_s: float = 1.0
     telemetry_timeout_s: float = 0.5
     max_flight_s: float = 90.0
     # Props-off bench tests: the state estimate never reaches hover height, so the
@@ -222,6 +227,7 @@ class FlightSession:
         self.origin_xy: tuple[float, float] | None = None
         self._takeoff_since: float | None = None
         self._airborne_since: float | None = None
+        self._vbat_low_since: float | None = None
         self._pending_takeoff = self._quit = self._arm_attempted = False
         self._last_stop_s: float | None = None
 
@@ -276,6 +282,18 @@ class FlightSession:
                 return
             self._sleep(0.1)
 
+    def _debounce_battery(self, now: float, health: Health, detail: dict, airborne: bool) -> Health:
+        """In the air, a low reading only counts once it has lasted low_vbat_s."""
+        if health.battery_ok or not airborne or not detail.get("telemetry_fresh"):
+            self._vbat_low_since = None
+            return health
+        if self._vbat_low_since is None:
+            self._vbat_low_since = now
+        if now - self._vbat_low_since < self.envelope.low_vbat_s:
+            detail["battery_low_for_s"] = round(now - self._vbat_low_since, 2)
+            return replace(health, battery_ok=True)
+        return health
+
     def run(self) -> SessionResult:
         period = self.limits.command_period_s
         ticks, overrun, transitions = 0, 0.0, []
@@ -291,6 +309,7 @@ class FlightSession:
                 airborne = state in AIRBORNE or state == FlightState.LAND
                 health, health_detail = evaluate_health(now, telemetry, self.io.link_lost(),
                                                         self.envelope, self.origin_xy, airborne)
+                health = self._debounce_battery(now, health, health_detail, airborne)
                 z = telemetry.z_m if telemetry is not None else None
                 vehicle = self.shaper.vehicle_status(now, z)
                 record = self.coordinator.tick(now, measurement, health, operator, vehicle)
