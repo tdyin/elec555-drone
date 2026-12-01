@@ -148,6 +148,12 @@ def evaluate_health(now_s: float, telemetry: Telemetry | None, link_lost: bool,
                                                               telemetry.y_m - origin_xy[1])
             ceiling = envelope.height_m + envelope.ceiling_margin_m
             in_boundary = offset <= envelope.fence_m and telemetry.z_m <= ceiling
+            if envelope.bench_props_off:
+                # On the table the Flow deck is below its ~8 cm minimum range, so the
+                # x/y estimate drifts or jumps when the vehicle is touched (f05/f06 bench
+                # runs: 8-30 cm). The fence is meaningless there; flight keeps it.
+                in_boundary = True
+                detail["fence_disabled"] = "bench_props_off"
             detail.update(fence_offset_m=offset, z_m=telemetry.z_m)
     firmware_ok = True
     if fresh and telemetry.supervisor_info is not None:

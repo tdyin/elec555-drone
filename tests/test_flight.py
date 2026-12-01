@@ -162,6 +162,14 @@ def test_fence_breach_lands():
     assert log[40]["state"] == "LAND" and "boundary_violation" in log[40]["reason"]
 
 
+def test_fence_ignored_only_in_bench_props_off_mode():
+    t = Telemetry(1.0, 4.0, 0.5, 0.0, 0.01)
+    flight, _ = evaluate_health(1.0, t, False, ENV, (0.0, 0.0), True)
+    bench, detail = evaluate_health(1.0, t, False, replace(ENV, bench_props_off=True), (0.0, 0.0), True)
+    assert not flight.in_boundary
+    assert bench.in_boundary and detail["fence_disabled"] == "bench_props_off"
+
+
 def test_takeoff_timeout_lands_when_height_not_reached():
     class Stuck(FakeCommander):
         def shaper_z(self):
