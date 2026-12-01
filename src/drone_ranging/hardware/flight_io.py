@@ -176,6 +176,13 @@ class FlightView:
         self._server = None
 
     def update(self, record: dict) -> None:
+        reason = str(record.get("reason", ""))
+        if reason.startswith(("arm_refused", "enable_refused", "fault:")):
+            self._sticky = (time.monotonic() + 3.0, reason)
+        sticky = getattr(self, "_sticky", None)
+        if sticky and time.monotonic() < sticky[0] and not reason.startswith(("arm_refused", "enable_refused",
+                                                                               "fault:")):
+            record = {**record, "reason": sticky[1]}
         self.status = record  # whole-dict replacement; the render thread only reads it
 
     def render(self, now_ns: int | None = None):
@@ -206,9 +213,20 @@ class FlightView:
                  f"Z = {depth:.3f} m" if depth is not None else "Z = --",
                  f"age = {age:.0f} ms" if age is not None else "age = --",
                  f"v cmd = {v:+.3f} m/s (+ = toward tag)" if v is not None else "v cmd = --",
-                 f"height {telemetry['z_m']:.2f} m" if telemetry.get("z_m") is not None else ""]
+                 (f"height {telemetry['z_m']:.2f} m" if telemetry.get("z_m") is not None else "")
+                 + (f"   battery {telemetry['vbat_v']:.2f} V" if telemetry.get("vbat_v") else "")]
         for i, line in enumerate(lines):
             cv2.putText(img, line, (12, 90 + 32 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 0), 2)
+        reason = str(record.get("reason", ""))
+        banner = None
+        if reason.startswith("arm_refused"):
+            banner = "ARM REFUSED: " + reason.split(":", 1)[1]
+        elif reason.startswith("enable_refused"):
+            banner = "TRACKING REFUSED: wait for steady green tag, press e again"
+        elif reason.startswith("fault:"):
+            banner = "LANDING: " + reason.split(":", 1)[1]
+        if banner:
+            cv2.putText(img, banner, (12, img.shape[0] // 2), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 0, 255), 3)
         if frame is None:
             cv2.putText(img, "WAITING FOR CAMERA", (12, img.shape[0] - 20),
                         cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 0, 230), 3)

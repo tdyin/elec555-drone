@@ -216,7 +216,7 @@ class FlightSession:
         self.origin_xy: tuple[float, float] | None = None
         self._takeoff_since: float | None = None
         self._airborne_since: float | None = None
-        self._pending_takeoff = self._quit = False
+        self._pending_takeoff = self._quit = self._arm_attempted = False
         self._last_stop_s: float | None = None
 
     def _operator(self, now_s: float, keys: Iterable[str], state: FlightState) -> tuple[OperatorInput, list[str]]:
@@ -233,14 +233,19 @@ class FlightSession:
                 self._pending_takeoff = True
             else:
                 requests[action] = True
+        # One key press = one arming attempt. If arming is refused (e.g. battery low), the
+        # request is dropped: a later recovery must never start the motors by itself.
         if self._pending_takeoff:
-            if state == FlightState.DISARMED:
+            if state == FlightState.DISARMED and not self._arm_attempted:
                 requests["arm"] = True
+                self._arm_attempted = True
             elif state == FlightState.READY:
                 requests["takeoff"] = True
-                self._pending_takeoff = False
+                self._pending_takeoff = self._arm_attempted = False
             else:
-                self._pending_takeoff = False
+                if state == FlightState.DISARMED:
+                    notes.append("takeoff_cancelled:arm_refused")
+                self._pending_takeoff = self._arm_attempted = False
         if state == FlightState.TAKEOFF and self._takeoff_since is not None \
                 and now_s - self._takeoff_since > self.envelope.takeoff_timeout_s:
             requests["land"] = True

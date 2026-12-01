@@ -288,7 +288,9 @@ def main(argv: list[str] | None = None) -> int:
             if not mount.verified and camera is not None:
                 print("warning: mount not verified; tracking will be refused", file=sys.stderr)
             envelope = FlightEnvelope(height_m=args.height_m, max_flight_s=args.max_flight_s,
-                                      fence_m=args.fence_m, bench_props_off=args.bench_props_off)
+                                      fence_m=args.fence_m, bench_props_off=args.bench_props_off,
+                                      # dry run: no motor commands, so battery sag is irrelevant
+                                      **({"min_vbat_arm_v": 3.4, "min_vbat_flight_v": 3.2} if args.dry_run else {}))
             summary = run_flight(uri=args.uri, output=args.output, limits=ControlLimits.load(args.limits),
                                  mount=mount, envelope=envelope, camera_args=camera, dry_run=args.dry_run,
                                  view_port=args.view_port if args.view else None)

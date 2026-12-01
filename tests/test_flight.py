@@ -366,6 +366,21 @@ def test_locked_firmware_refuses_arming():
     assert any("firmware_locked" in r["reason"] for r in log)
 
 
+def test_refused_arm_is_not_retried_when_battery_recovers():
+    # f06-vis-01: 't' refused at 3.78 V kept requesting arm every tick; a voltage rebound
+    # would then have started the motors with no operator action.
+    s, io, cmd, log = session({0: {"vbat": 3.8, "keys": ["t"]}, 20: {"vbat": 4.1}}, max_ticks=60)
+    s.run()
+    assert set(states(log)) == {"DISARMED"} and not cmd.sent
+    assert sum(r["operator"]["arm"] for r in log) == 1
+    assert any("takeoff_cancelled:arm_refused" in r["notes"] for r in log)
+    # A new key press after the recovery works normally.
+    s, io, cmd, log = session({0: {"vbat": 3.8, "keys": ["t"]}, 20: {"vbat": 4.1, "keys": ["t"]}},
+                              max_ticks=80)
+    s.run()
+    assert "HOLD" in states(log)
+
+
 def test_firmware_lock_in_air_lands():
     t = Telemetry(1.0, 4.0, 0.0, 0.0, 0.4, supervisor_info=0x80)
     health, _ = evaluate_health(1.0, t, False, ENV, None, True)
