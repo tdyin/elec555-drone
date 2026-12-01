@@ -206,7 +206,7 @@ def main(argv: list[str] | None = None) -> int:
     prev.add_argument("--checkerboard", metavar="COLSxROWS", help="Inner corners, e.g. 7x5")
     prev.add_argument("--calibration", type=Path, help="Show AprilTag ranging (needs --config)")
     prev.add_argument("--config", type=Path, default=Path("configs/ranging.json"))
-    prev.add_argument("--record", type=Path, help="Checkerboard mode: new recording of detected frames")
+    prev.add_argument("--record", type=Path, help="New recording: detected boards (checkerboard mode) or every processed frame")
     prev.add_argument("--duration-s", type=float)
     prev.add_argument("--recover-uri", metavar="URI", help="BENCH ONLY: power-cycle recovery on freeze")
     prev.add_argument("--wifi-connection", metavar="NAME")
@@ -242,8 +242,6 @@ def main(argv: list[str] | None = None) -> int:
                 board = CheckerboardSpec(cols, rows, 0.01)
             elif args.calibration:
                 pipeline = RangingPipeline(Calibration.load(args.calibration), RangingConfig.load(args.config))
-            if args.record and board is None:
-                raise ValueError("--record needs --checkerboard")
             recover = None
             if args.recover_uri:
                 from .hardware.aideck_recovery import PowerCycleRecovery

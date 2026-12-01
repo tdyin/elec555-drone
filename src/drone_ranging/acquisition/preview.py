@@ -135,7 +135,8 @@ class Preview:
         self._jpeg_cond = threading.Condition()
         self._stop = threading.Event()
         self.writer = RecordingWriter(record, {"kind": "aideck_preview_capture",
-                                               "saved": "frames with full checkerboard detection"}) \
+                                               "saved": "checkerboard mode: frames with full board detection; "
+                                                        "otherwise every processed frame"}) \
             if record is not None else None
         self.received = self.processed = 0
         self.status = "connecting"
@@ -177,7 +178,8 @@ class Preview:
             if frame is None:
                 continue
             image, detected, text = self.annotate(frame.image)
-            if detected and self.writer is not None and self.annotate.checkerboard is not None:
+            if self.writer is not None and (detected or self.annotate.checkerboard is None):
+                # Checkerboard mode keeps detected boards only; tag mode keeps every frame.
                 self.writer.append(frame.image, frame.metadata)
             self.processed += 1
             big = cv2.resize(image, None, fx=3, fy=3, interpolation=cv2.INTER_NEAREST)
