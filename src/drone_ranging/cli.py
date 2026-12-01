@@ -169,6 +169,8 @@ def main(argv: list[str] | None = None) -> int:
     tag.add_argument("--tag-id", type=int, default=0)
     tag.add_argument("--size-mm", type=float, default=100.0, help="Black square edge length")
     tag.add_argument("--paper", choices=["letter", "a4"], default="letter")
+    tag.add_argument("--compact", action="store_true",
+                     help="Minimal 1-cell white border, no instructions: largest tag per page")
     board = commands.add_parser("print-checkerboard",
                                 help="Write a printable checkerboard PDF for calibration (B03)")
     board.add_argument("--output", type=Path, required=True, help="New PDF file")
@@ -315,7 +317,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if summary["end_reason"] == "complete" else 4
         if args.command == "print-tag":
             from .target import write_tag_pdf
-            path = write_tag_pdf(args.output, args.tag_id, args.size_mm, args.paper)
+            path = write_tag_pdf(args.output, args.tag_id, args.size_mm, args.paper, args.compact)
             print(f"Wrote {path.resolve()}; print at 100% and measure the black square before setting tag_size_m.")
             return 0
         if args.command == "print-checkerboard":

@@ -71,12 +71,22 @@ def _pdf(ops: list[str], width_mm: float, height_mm: float) -> bytes:
     return bytes(out)
 
 
-def tag_pdf(tag_id: int = 0, size_mm: float = 100.0, paper: str = "letter") -> bytes:
-    """One-page PDF with the tag's black square exactly ``size_mm`` wide, plus print-scale rulers."""
+COMPACT_EDGE_MM = 7.0  # typical printer non-printable margin
+
+
+def tag_pdf(tag_id: int = 0, size_mm: float = 100.0, paper: str = "letter",
+            compact: bool = False) -> bytes:
+    """One-page PDF with the tag's black square exactly ``size_mm`` wide, plus print-scale rulers.
+
+    ``compact``: only the required 1-cell white border and a single ruler, so the
+    largest possible tag fits the page (instructions are left off).
+    """
     if paper not in PAPER_MM:
         raise ValueError(f"paper must be one of {sorted(PAPER_MM)}")
     width, height = PAPER_MM[paper]
     cell = size_mm / 8
+    if compact:
+        return _compact_tag_pdf(tag_id, size_mm, paper, width, height, cell)
     quiet = 2 * cell
     if size_mm + 2 * quiet > width - 40 or size_mm + 2 * quiet > height - 110:
         raise ValueError(f"A {size_mm} mm tag with its white border does not fit on {paper}")
@@ -113,11 +123,34 @@ def tag_pdf(tag_id: int = 0, size_mm: float = 100.0, paper: str = "letter") -> b
     return _pdf(ops, width, height)
 
 
+def _compact_tag_pdf(tag_id: int, size_mm: float, paper: str, width: float, height: float,
+                     cell: float) -> bytes:
+    quiet = cell  # tag36h11 needs exactly one white cell around the black square
+    total = size_mm + 2 * quiet
+    if total > width - 2 * COMPACT_EDGE_MM or total + 40 > height - 2 * COMPACT_EDGE_MM:
+        raise ValueError(f"A {size_mm} mm tag with its white border does not fit on {paper}")
+    cells = tag36h11_cells(tag_id)
+    left = (width - size_mm) / 2
+    bottom = height - COMPACT_EDGE_MM - quiet - size_mm
+    black = [_rect(left + col * cell, bottom + (7 - row) * cell, cell, cell)
+             for row in range(8) for col in range(8) if cells[row, col]]
+    ops = ["0 g", *black, "f",
+           "0.6 G", "0.3 w", "[2 2] 0 d", _rect(left - quiet, bottom - quiet, total, total), "S", "[] 0 d"]
+    ruler_y = bottom - quiet - 15
+    ops += ["0 G", *_ruler(left - quiet, ruler_y, 100, vertical=False),
+            _text(left - quiet + 102, ruler_y, 8, "100 mm"),
+            _text(left - quiet, ruler_y - 12, 9,
+                  f"tag36h11 ID {tag_id}, black square {size_mm:g} mm. Print at 100% / Actual size; "
+                  "keep the white border; measure the black square."),
+            _text(left - quiet, 12, 7, f"elec555-drone target.py  |  {paper}  |  compact  |  cell {cell:g} mm")]
+    return _pdf(ops, width, height)
+
+
 def write_tag_pdf(path: str | Path, tag_id: int = 0, size_mm: float = 100.0,
-                  paper: str = "letter") -> Path:
+                  paper: str = "letter", compact: bool = False) -> Path:
     path = Path(path)
     with path.open("xb") as stream:
-        stream.write(tag_pdf(tag_id, size_mm, paper))
+        stream.write(tag_pdf(tag_id, size_mm, paper, compact))
     return path
 
 

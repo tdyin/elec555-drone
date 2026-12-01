@@ -81,3 +81,12 @@ def test_checkerboard_cli_and_limits(tmp_path):
     path = tmp_path / "board.pdf"
     assert main(["print-checkerboard", "--output", str(path)]) == 0
     assert path.read_bytes() == checkerboard_pdf()
+
+
+def test_compact_tag_fits_larger_and_keeps_white_border():
+    pdf = tag_pdf(0, 160.0, "letter", compact=True)
+    assert pdf.startswith(b"%PDF")
+    with pytest.raises(ValueError):
+        tag_pdf(0, 160.0, "letter")  # standard layout cannot fit it
+    with pytest.raises(ValueError):
+        tag_pdf(0, 175.0, "letter", compact=True)
