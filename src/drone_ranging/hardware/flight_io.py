@@ -43,6 +43,8 @@ class CrazyflieLink:
         self._lost = threading.Event()
         self.lost_messages: list[str] = []
         self.cf.connection_lost.add_callback(self._on_lost)
+        # Link errors during connection setup arrive as connection_failed; treat them the same.
+        self.cf.connection_failed.add_callback(self._on_lost)
         self.cf.disconnected.add_callback(lambda _uri: self._lost.set())
         flow = self.cf.param.get_value("deck.bcFlow2")
         if str(flow) != "1":
