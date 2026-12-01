@@ -150,6 +150,17 @@ class CameraFeed:
         except Exception as exc:  # noqa: BLE001 - any failure just makes results stale
             self.end_reason = f"{type(exc).__name__}: {exc}"
 
+    def wait_first_frame(self, timeout_s: float) -> bool:
+        """True once a frame has arrived; False on timeout or if the stream already ended."""
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            if self.latest_frame is not None:
+                return True
+            if self.end_reason is not None:
+                return False
+            time.sleep(0.05)
+        return self.latest_frame is not None
+
     def measurement(self) -> tuple[Measurement, dict]:
         status = self.worker.status()
         vision = {"state": status.state, "reason": status.reason, "frame_id": status.frame_id,
@@ -417,6 +428,9 @@ class LiveFlightIO:
         return self.link.link_lost()
 
 
+CAMERA_CHECK_S = 5.0  # a frozen AI-deck accepts TCP but sends nothing; refuse before arming
+
+
 def run_flight(*, uri: str, output: Path, limits, mount, envelope, camera_args: dict | None,
                dry_run: bool, view_port: int | None = None, confirm=input, progress=print) -> dict:
     """Interactive flight. ``camera_args`` None = no vision (hover-only test)."""
@@ -431,15 +445,6 @@ def run_flight(*, uri: str, output: Path, limits, mount, envelope, camera_args: 
               "envelope": asdict(envelope), "camera": {k: str(v) for k, v in (camera_args or {}).items()},
               "started_unix_s": time.time()}
     write_json(output / "session.json", header)
-    if not dry_run:
-        mode = "PROPS-OFF BENCH TEST" if envelope.bench_props_off else "FLIGHT"
-        progress(f"*** {mode}: motors WILL spin. height {envelope.height_m} m, "
-                 f"speed <= {limits.max_speed_mps} m/s, displacement <= {limits.max_displacement_m} m, "
-                 f"fence {envelope.fence_m} m, max {envelope.max_flight_s:g} s ***")
-        expected = "props off" if envelope.bench_props_off else "fly"
-        if confirm(f"Spotter ready, area clear? Type '{expected}' to continue: ").strip().lower() != expected:
-            incomplete.unlink()
-            return {"end_reason": "not_confirmed"}
     camera = None
     if camera_args is not None:
         from ..acquisition.wifistreamer import WifiImageStream
@@ -448,6 +453,28 @@ def run_flight(*, uri: str, output: Path, limits, mount, envelope, camera_args: 
                             receive_delay_bound_s=camera_args["receive_delay_bound_s"],
                             max_age_s=limits.max_age_s)
         camera.start()
+        progress(f"Checking camera: waiting up to {CAMERA_CHECK_S:g} s for a first frame...")
+        if not camera.wait_first_frame(CAMERA_CHECK_S):
+            camera.stop()
+            reason = camera.end_reason or "no frame"
+            progress(f"CAMERA CHECK FAILED ({reason}). The AI-deck stream is frozen or not up yet: "
+                     "power-cycle the drone, wait ~20 s for its WiFi, then rerun.")
+            write_json(output / "summary.json", {"end_reason": "camera_check_failed",
+                                                 "camera_end": reason})
+            incomplete.unlink()
+            return {"end_reason": "camera_check_failed", "camera_end": reason}
+        progress("Camera OK.")
+    if not dry_run:
+        mode = "PROPS-OFF BENCH TEST" if envelope.bench_props_off else "FLIGHT"
+        progress(f"*** {mode}: motors WILL spin. height {envelope.height_m} m, "
+                 f"speed <= {limits.max_speed_mps} m/s, displacement <= {limits.max_displacement_m} m, "
+                 f"fence {envelope.fence_m} m, max {envelope.max_flight_s:g} s ***")
+        expected = "props off" if envelope.bench_props_off else "fly"
+        if confirm(f"Spotter ready, area clear? Type '{expected}' to continue: ").strip().lower() != expected:
+            if camera is not None:
+                camera.stop()
+            incomplete.unlink()
+            return {"end_reason": "not_confirmed"}
     view = None
     if camera is not None and view_port is not None:
         view = FlightView(camera, view_port)

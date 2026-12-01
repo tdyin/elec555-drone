@@ -95,3 +95,43 @@ def test_link_lost_detected_without_cflib_callbacks():
     assert not link.link_lost()
     link.cf.link = None
     assert link.link_lost() and link.lost_messages
+
+
+class _Stream:
+    def __init__(self, frames=(), error=None, delay_s=0.0):
+        self._frames, self._error, self._delay = list(frames), error, delay_s
+
+    def frames(self):
+        import time
+        time.sleep(self._delay)
+        yield from self._frames
+        if self._error:
+            raise self._error
+
+    def close(self):
+        pass
+
+
+def _feed(stream):
+    from drone_ranging.hardware.flight_io import CameraFeed
+    return CameraFeed(stream, "configs/calibration.aideck-jpeg-qvga.json", "configs/ranging.aideck.json",
+                      receive_delay_bound_s=0.31, max_age_s=0.6)
+
+
+def test_camera_check_fails_fast_on_frozen_stream():
+    # Frozen deck: TCP connects but the first read times out.
+    import time
+    feed = _feed(_Stream(error=TimeoutError("timed out")))
+    feed._thread.start()  # receiver only; no ranging needed for the check
+    started = time.monotonic()
+    assert not feed.wait_first_frame(5.0)
+    assert time.monotonic() - started < 1.0 and "TimeoutError" in feed.end_reason
+
+
+def test_camera_check_times_out_without_frames_and_passes_with_one():
+    silent = _feed(_Stream(delay_s=2.0))
+    silent._thread.start()
+    assert not silent.wait_first_frame(0.3)
+    live = _feed(_Stream(frames=["frame"], delay_s=0.1))
+    live._thread.start()
+    assert live.wait_first_frame(2.0)
