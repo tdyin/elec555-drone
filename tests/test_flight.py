@@ -151,7 +151,7 @@ def test_low_battery_lands_and_blocks_arming():
     s, io, cmd, log = session({0: {"keys": ["t"]}, 40: {"vbat": 3.1}}, max_ticks=80)
     s.run()
     assert log[40]["state"] == "LAND" and "battery_low" in log[40]["reason"]
-    s, io, cmd, log = session({0: {"vbat": 3.6, "keys": ["t"]}}, max_ticks=5)
+    s, io, cmd, log = session({0: {"vbat": 3.8, "keys": ["t"]}}, max_ticks=5)
     s.run()
     assert set(states(log)) == {"DISARMED"} and not cmd.sent
 

@@ -46,7 +46,7 @@ class FlightEnvelope:
     takeoff_timeout_s: float = 8.0
     fence_m: float = 0.30          # horizontal distance from the takeoff point (state estimate)
     ceiling_margin_m: float = 0.15
-    min_vbat_arm_v: float = 3.7
+    min_vbat_arm_v: float = 3.9   # g2-hover-01: 3.70 V at rest sagged to 3.21 V at spin-up
     min_vbat_flight_v: float = 3.2
     telemetry_timeout_s: float = 0.5
     max_flight_s: float = 90.0
