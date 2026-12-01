@@ -1,0 +1,5 @@
+{
+  "body_from_camera": [[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]],
+  "verified": true,
+  "provenance": "F01 2026-12-01: owner visually confirmed AI-deck camera faces the Crazyflie front (body +x), level within ~5 deg, image upright (camera +x = image right = body -y). Visual check only; sign to be confirmed in props-off vision test (depth > setpoint must command +vx)."
+}
