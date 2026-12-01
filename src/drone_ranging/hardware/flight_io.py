@@ -422,8 +422,8 @@ def run_flight(*, uri: str, output: Path, limits, mount, envelope, camera_args: 
     if camera is not None and view_port is not None:
         view = FlightView(camera, view_port)
         url = view.start()
-        import webbrowser
-        webbrowser.open(url)
+        from ..browser import open_detached
+        open_detached(url)
         progress(f"Live view: {url}. Keys work in the view window or this terminal "
                  "(SPACE = abort in both).")
     link = None

@@ -239,8 +239,8 @@ class Preview:
         url = f"http://127.0.0.1:{self.port}/"
         self.progress(f"Preview at {url}  (Ctrl-C to stop)")
         if open_browser:
-            import webbrowser
-            webbrowser.open(url)
+            from ..browser import open_detached
+            open_detached(url)
         started = time.monotonic()
         try:
             while duration_s is None or time.monotonic() - started < duration_s:

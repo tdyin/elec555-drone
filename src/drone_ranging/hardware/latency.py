@@ -138,8 +138,8 @@ def measure(stream, output: Path, *, duration_s: float, start_delay_s: float, ht
     progress(f"Latency target at {url}: press F11, aim until the left panel turns green; "
              f"measuring starts after {start_delay_s:g} s")
     if open_browser:
-        import webbrowser
-        webbrowser.open(url)
+        from ..browser import open_detached
+        open_detached(url)
     detector = Detector(families="tag36h11", nthreads=2)
     wall_minus_mono_ns = time.time_ns() - time.monotonic_ns()
     rows, bounds, recent = [], [], deque(maxlen=20)

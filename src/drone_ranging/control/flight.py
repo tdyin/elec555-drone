@@ -222,7 +222,9 @@ class FlightSession:
     def _operator(self, now_s: float, keys: Iterable[str], state: FlightState) -> tuple[OperatorInput, list[str]]:
         actions = [KEYS[k] for k in keys if k in KEYS]
         requests: dict[str, bool] = {}
-        notes: list[str] = []
+        notes: list[str] = [f"key:{action}" for action in actions]
+        for action in actions:
+            self._status(f"key: {action}")
         for action in actions:
             if action == "abort":
                 requests["abort"] = True
