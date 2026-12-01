@@ -222,6 +222,8 @@ def main(argv: list[str] | None = None) -> int:
     lat.add_argument("--start-delay-s", type=float, default=15.0, help="Time to go full screen and aim")
     lat.add_argument("--http-port", type=int, default=8001)
     lat.add_argument("--period-ms", type=int, default=50, help="Tag switching period")
+    g4 = commands.add_parser("g4-score", help="Score flight logs against gate G4 (camera-measured)")
+    g4.add_argument("logs", type=Path, nargs="+")
     fly = commands.add_parser("fly", help="Interactive flight (F05). Run by the operator only, with a spotter")
     fly.add_argument("--uri", default="radio://0/80/2M/E7E7E7E7E7")
     fly.add_argument("--output", type=Path, required=True, help="New directory for the flight log")
@@ -247,6 +249,11 @@ def main(argv: list[str] | None = None) -> int:
                      help="Props-off bench test: hover check uses the commanded ramp. Never for flight")
     args = parser.parse_args(argv)
     try:
+        if args.command == "g4-score":
+            from .control.g4 import load_rows, score
+            results = {str(d): score(load_rows(d)) for d in args.logs}
+            print(dumps(results))
+            return 0 if all(r["pass"] for r in results.values()) else 1
         if args.command == "aideck-preview":
             from .acquisition.preview import Annotator, Preview
             from .acquisition.wifistreamer import WifiImageStream
