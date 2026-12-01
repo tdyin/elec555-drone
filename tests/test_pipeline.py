@@ -130,3 +130,32 @@ def test_detector_cleanup_survives_repeated_create_and_destroy(calibration, conf
     for _ in range(50):
         assert len(AprilTagDetector(config).detect(image)) == 1
         gc.collect()
+
+
+def test_orientation_only_ambiguity_accepted_within_position_tolerance(calibration, config, blank, monkeypatch):
+    from dataclasses import replace
+    best = Pose(np.zeros(3), np.array([0.02, 0, .5]), .1)
+    flipped = Pose(np.array([0, .4, 0]), np.array([0.02, 0, .5004]), .2)  # tilt differs, position ~same
+    monkeypatch.setattr('drone_ranging.perception.pipeline.solve_poses', lambda *args: [best, flipped])
+    tolerant = replace(config, ambiguity_position_tolerance=0.01)
+    result = RangingPipeline(calibration, tolerant, FixedDetector([Detection(0, square())])).estimate(blank)
+    assert result.valid and result.reason == 'valid_orientation_ambiguous'
+    assert result.depth_m == pytest.approx(.5)
+    strict = RangingPipeline(calibration, config, FixedDetector([Detection(0, square())])).estimate(blank)
+    assert strict.reason == 'ambiguous_pose'
+
+
+def test_ambiguity_with_position_disagreement_still_rejected(calibration, config, blank, monkeypatch):
+    from dataclasses import replace
+    best = Pose(np.zeros(3), np.array([0, 0, .5]), .1)
+    other = Pose(np.array([0, .4, 0]), np.array([0, 0, .52]), .2)  # 4% depth disagreement
+    monkeypatch.setattr('drone_ranging.perception.pipeline.solve_poses', lambda *args: [best, other])
+    tolerant = replace(config, ambiguity_position_tolerance=0.01)
+    result = RangingPipeline(calibration, tolerant, FixedDetector([Detection(0, square())])).estimate(blank)
+    assert result.reason == 'ambiguous_pose' and not result.valid
+
+
+def test_ambiguity_tolerance_bounds():
+    from drone_ranging.config import RangingConfig
+    with pytest.raises(ValueError):
+        RangingConfig(ambiguity_position_tolerance=0.1)

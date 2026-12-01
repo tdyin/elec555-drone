@@ -83,15 +83,21 @@ class RangingPipeline:
         base["reprojection_rms_px"] = best.rms_px
         if best.rms_px > config.max_reprojection_rms_px:
             return Estimate(False, "poor_reprojection", **base)
+        orientation_ambiguous = False
         for alternative in poses[1:]:
             if (alternative.rms_px <= config.max_reprojection_rms_px
                 and alternative.rms_px - best.rms_px < config.ambiguity_error_gap_px
                 and normal_angle_deg(best, alternative) > config.ambiguity_angle_deg):
-                return Estimate(False, "ambiguous_pose", **base)
+                spread = np.linalg.norm(alternative.translation - best.translation)
+                tolerance = config.ambiguity_position_tolerance * float(best.translation[2])
+                if config.ambiguity_position_tolerance == 0 or spread > tolerance:
+                    return Estimate(False, "ambiguous_pose", **base)
+                orientation_ambiguous = True
         depth = float(best.translation[2])
         if not config.min_depth_m <= depth <= config.max_depth_m:
             return Estimate(False, "outside_depth_limits", **base)
-        return Estimate(True, "valid", **base, depth_m=depth,
+        return Estimate(True, "valid_orientation_ambiguous" if orientation_ambiguous else "valid",
+                        **base, depth_m=depth,
                         range_m=float(np.linalg.norm(best.translation)),
                         width_depth_m=width_depth(corners, c, config.tag_size_m),
                         translation_m=best.translation.tolist(),

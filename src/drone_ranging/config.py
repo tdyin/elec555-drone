@@ -84,6 +84,10 @@ class RangingConfig:
     max_reprojection_rms_px: float = 2.0
     ambiguity_error_gap_px: float = 0.25
     ambiguity_angle_deg: float = 5.0
+    # Orientation-only ambiguity: accept when every plausible candidate's position agrees
+    # with the best one within this fraction of depth (position is all ranging/control use).
+    # 0 = reject any orientation ambiguity.
+    ambiguity_position_tolerance: float = 0.0
     min_depth_m: float = 0.1
     max_depth_m: float = 3.0
     max_hamming: int = 0
@@ -107,6 +111,10 @@ class RangingConfig:
             raise ValueError("border_margin_px must be finite and nonnegative")
         if self.min_depth_m >= self.max_depth_m:
             raise ValueError("min_depth_m must be less than max_depth_m")
+        if (isinstance(self.ambiguity_position_tolerance, bool)
+                or not np.isfinite(self.ambiguity_position_tolerance)
+                or not 0 <= self.ambiguity_position_tolerance <= 0.05):
+            raise ValueError("ambiguity_position_tolerance must be in [0, 0.05]")
         if self.ambiguity_angle_deg > 180:
             raise ValueError("ambiguity_angle_deg must be <= 180")
 
