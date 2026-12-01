@@ -241,7 +241,7 @@ def main(argv: list[str] | None = None) -> int:
                      help="Measured capture-to-receive bound; required with --calibration")
     fly.add_argument("--view", action="store_true",
                      help="Read-only browser view of camera, tag, and state (keys still go to the terminal)")
-    fly.add_argument("--view-port", type=int, default=8000)
+    fly.add_argument("--view-port", type=int, default=0, help="0 = pick a free port each run")
     fly.add_argument("--dry-run", action="store_true", help="Connect and run the loop but send no setpoints")
     fly.add_argument("--bench-props-off", action="store_true",
                      help="Props-off bench test: hover check uses the commanded ramp. Never for flight")

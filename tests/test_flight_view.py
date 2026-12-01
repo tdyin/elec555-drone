@@ -61,6 +61,23 @@ def test_page_embeds_token_and_renders_without_camera(view):
     assert v.render() is not None  # no camera frame yet: still renders a status image
 
 
+def test_frame_endpoint_serves_latest_jpeg(view):
+    v, url = view
+    assert urllib.request.urlopen(url + "frame.jpg", timeout=2).status == 204  # nothing rendered yet
+    v._jpeg = v.render()
+    r = urllib.request.urlopen(url + "frame.jpg", timeout=2)
+    assert r.status == 200 and r.read(2) == b"\xff\xd8"
+
+
+def test_default_port_is_chosen_by_os():
+    v = FlightView(StubCamera())
+    url = v.start()
+    try:
+        assert v.port != 0 and url.endswith(f":{v.port}/")
+    finally:
+        v.stop()
+
+
 def test_page_script_keys_match_server_keys():
     html = view_page("abc").decode()
     script = re.search(r"<script>(.*)</script>", html, re.S).group(1)

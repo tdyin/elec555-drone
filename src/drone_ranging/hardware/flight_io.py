@@ -173,19 +173,36 @@ BROWSER_KEYS = {" ": " ", "Escape": "\x1b", "t": "t", "e": "e", "d": "d", "l": "
 
 
 def view_page(token: str) -> bytes:
-    """Live view; keys typed here are forwarded with a per-session token (no cross-site injection)."""
+    """Live view; keys typed here are forwarded with a per-session token (no cross-site injection).
+
+    Frames are polled one at a time (no long-lived MJPEG connection), so stale tabs from
+    earlier runs cannot exhaust the browser's per-host connection limit and block keys.
+    """
     return f"""<!doctype html><html><head><meta charset="utf-8"><title>Flight view</title>
 <style>body{{margin:0;background:#111;color:#ccc;font:15px sans-serif;text-align:center}}
-img{{width:min(96vw,972px);margin-top:6px}} #k{{color:#ff0;font-weight:bold}}</style></head>
-<body><img src="/stream"><div>Keys work in this window or the terminal:
+img{{width:min(96vw,972px);margin-top:6px}} #k{{font-weight:bold}} #w{{color:#f33;font:bold 22px sans-serif}}</style></head>
+<body><img id="v"><div id="w"></div><div>Keys work in this window or the terminal:
 t takeoff &middot; e track &middot; d stop tracking &middot; l land &middot; q land+quit &middot;
 <b>SPACE / Esc / x = ABORT</b> &nbsp; <span id="k"></span></div><script>
-const T={token!r}, K={list(BROWSER_KEYS)!r}, out=document.getElementById('k');
+const T={token!r}, K={list(BROWSER_KEYS)!r};
+const out=document.getElementById('k'), img=document.getElementById('v'), warn=document.getElementById('w');
+let lastOk=Date.now(), url=null;
+async function poll(){{
+  try {{ const r = await fetch('/frame.jpg', {{cache:'no-store'}});
+    if (r.status===200) {{ const b = await r.blob(); const u = URL.createObjectURL(b);
+      img.src = u; if (url) URL.revokeObjectURL(url); url = u; lastOk = Date.now(); }}
+  }} catch (e) {{}}
+  warn.textContent = (Date.now()-lastOk > 1500) ? 'VIEW DISCONNECTED - flight program stopped? Use the terminal.' : '';
+  setTimeout(poll, 140);
+}}
+poll();
 addEventListener('keydown', ev => {{ const k = ev.key.length===1 ? ev.key.toLowerCase() : ev.key;
   if (!K.includes(k)) return; ev.preventDefault();
+  const name = k===' ' ? 'SPACE' : k;
   fetch('/key', {{method:'POST', headers:{{'X-Token':T}}, body:k}})
-    .then(r => out.textContent = r.ok ? 'sent: ' + (k===' '?'SPACE':k) : 'KEY NOT SENT')
-    .catch(() => out.textContent = 'KEY NOT SENT - use the terminal'); }});
+    .then(r => {{ out.style.color = r.ok ? '#ff0' : '#f33';
+                  out.textContent = r.ok ? 'sent: ' + name : 'KEY NOT SENT (' + r.status + ') - use the terminal'; }})
+    .catch(() => {{ out.style.color = '#f33'; out.textContent = 'KEY NOT SENT - use the terminal'; }}); }});
 </script></body></html>""".encode()
 
 
@@ -193,7 +210,7 @@ class FlightView:
     """Browser view of the camera, tag overlay, and flight status. Its only input path is
     forwarding operator keys (same set as the terminal) to ``key_sink``."""
 
-    def __init__(self, camera: CameraFeed, port: int = 8000, period_s: float = 0.15):
+    def __init__(self, camera: CameraFeed, port: int = 0, period_s: float = 0.15):
         import secrets
         self.camera, self.port, self.period_s = camera, port, period_s
         self.token = secrets.token_urlsafe(16)
@@ -302,26 +319,28 @@ class FlightView:
 
             def do_GET(self):
                 try:
-                    if self.path != "/stream":
+                    if self.path == "/frame.jpg":
+                        jpeg = view._jpeg
+                        if jpeg is None:
+                            self.send_response(204)
+                            self.end_headers()
+                            return
                         self.send_response(200)
-                        self.send_header("Content-Type", "text/html")
+                        self.send_header("Content-Type", "image/jpeg")
                         self.send_header("Cache-Control", "no-store")
+                        self.send_header("Content-Length", str(len(jpeg)))
                         self.end_headers()
-                        self.wfile.write(view_page(view.token))
+                        self.wfile.write(jpeg)
+                        return
+                    if self.path not in ("/", "/index.html"):
+                        self.send_response(404)
+                        self.end_headers()
                         return
                     self.send_response(200)
-                    self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=f")
+                    self.send_header("Content-Type", "text/html")
+                    self.send_header("Cache-Control", "no-store")
                     self.end_headers()
-                    last = None
-                    while not view._stop.is_set():
-                        with view._cond:
-                            view._cond.wait_for(lambda: view._jpeg is not last or view._stop.is_set(), 1.0)
-                            jpeg = view._jpeg
-                        if jpeg is None or jpeg is last:
-                            continue
-                        last = jpeg
-                        self.wfile.write(b"--f\r\nContent-Type: image/jpeg\r\nContent-Length: "
-                                         + str(len(jpeg)).encode() + b"\r\n\r\n" + jpeg + b"\r\n")
+                    self.wfile.write(view_page(view.token))
                 except (BrokenPipeError, ConnectionResetError):
                     pass
 
@@ -329,6 +348,7 @@ class FlightView:
         self._server.daemon_threads = True
         threading.Thread(target=self._server.serve_forever, daemon=True, name="view-http").start()
         threading.Thread(target=self._loop, daemon=True, name="view-render").start()
+        self.port = self._server.server_address[1]
         return f"http://127.0.0.1:{self.port}/"
 
     def stop(self) -> None:
