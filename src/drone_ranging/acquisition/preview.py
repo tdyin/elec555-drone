@@ -26,12 +26,73 @@ img{width:min(96vw,972px);image-rendering:pixelated;margin-top:8px}</style></hea
 </body></html>"""
 
 
+CELL_TARGET, CLOSE_TARGET, TILT_TARGET = 5, 10, 8
+CLOSE_AREA_FRACTION = 0.15  # wide FOV: ~0.25 m for the 192x144 mm board
+TILT_RATIO = 1.12  # near/far edge length ratio, ~25-30 degrees at 0.5 m
+
+
+def board_coverage(corners: np.ndarray, columns: int, rows: int, width: int, height: int) -> dict:
+    """Where the board is, whether it is close, and which way (if any) it is tilted."""
+    grid = corners.reshape(rows, columns, 2)
+    hull = cv2.convexHull(corners.astype(np.float32))
+    area = cv2.contourArea(hull) / (width * height)
+    cx, cy = corners.mean(0)
+    cell = (min(2, int(cy / height * 3)), min(2, int(cx / width * 3)))
+    tilts = []
+    for a, b in ((grid[:, 0], grid[:, -1]), (grid[0, :], grid[-1, :])):
+        la, lb = np.linalg.norm(a[-1] - a[0]), np.linalg.norm(b[-1] - b[0])
+        direction = (a[-1] - a[0]) / max(la, 1e-9)
+        vertical = abs(direction[1]) > abs(direction[0])
+        if max(la, lb) / max(min(la, lb), 1e-9) < TILT_RATIO:
+            continue
+        near = a if la > lb else b
+        far = b if la > lb else a
+        if vertical:  # edges run up-down: horizontal tilt; label by which image side is nearer
+            tilts.append("left" if near[:, 0].mean() < far[:, 0].mean() else "right")
+        else:
+            tilts.append("top" if near[:, 1].mean() < far[:, 1].mean() else "bottom")
+    return {"cell": cell, "close": area >= CLOSE_AREA_FRACTION, "tilts": tilts, "area": area}
+
+
 class Annotator:
     """Turns a grayscale frame into (annotated BGR image, detected?)."""
 
     def __init__(self, checkerboard=None, pipeline=None):
         self.checkerboard, self.pipeline = checkerboard, pipeline
         self.detections = 0
+        self.cells = np.zeros((3, 3), int)
+        self.close = 0
+        self.tilts = {"left": 0, "right": 0, "top": 0, "bottom": 0}
+
+    def complete(self) -> bool:
+        return bool((self.cells >= CELL_TARGET).all() and self.close >= CLOSE_TARGET
+                    and all(v >= TILT_TARGET for v in self.tilts.values()))
+
+    def decorate(self, big: np.ndarray, scale: int) -> None:
+        """Coverage grid and checklist, drawn on the upscaled preview image."""
+        if self.checkerboard is None:
+            return
+        h, w = big.shape[:2]
+        for k in (1, 2):
+            cv2.line(big, (w * k // 3, 0), (w * k // 3, h), (90, 90, 90), 1)
+            cv2.line(big, (0, h * k // 3), (w, h * k // 3), (90, 90, 90), 1)
+        for r in range(3):
+            for c in range(3):
+                n = int(self.cells[r, c])
+                color = (0, 200, 0) if n >= CELL_TARGET else (0, 0, 230)
+                cv2.putText(big, f"{n}/{CELL_TARGET}", (c * w // 3 + w // 6 - 30, r * h // 3 + h // 6 + 10),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.9, color, 2)
+        items = [("close", self.close, CLOSE_TARGET)] + [
+            (f"tilt-{k}", v, TILT_TARGET) for k, v in self.tilts.items()]
+        x = 10
+        for name, n, target in items:
+            label = f"{name} {n}/{target}"
+            color = (0, 200, 0) if n >= target else (0, 0, 230)
+            cv2.putText(big, label, (x, h - 45), cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2)
+            x += 15 * len(label) - 10
+        if self.complete():
+            cv2.putText(big, "COVERAGE COMPLETE - press Ctrl-C", (10, 70),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 220, 0), 2)
 
     def __call__(self, image: np.ndarray) -> tuple[np.ndarray, bool, str]:
         if self.checkerboard is not None:
@@ -42,6 +103,12 @@ class Annotator:
                 cv2.drawChessboardCorners(out, self.checkerboard.pattern,
                                           corners.reshape(-1, 1, 2).astype(np.float32), True)
                 self.detections += 1
+                cov = board_coverage(corners, self.checkerboard.columns, self.checkerboard.rows,
+                                     image.shape[1], image.shape[0])
+                self.cells[cov["cell"]] += 1
+                self.close += cov["close"]
+                for tilt in cov["tilts"]:
+                    self.tilts[tilt] += 1
                 return out, True, f"BOARD FOUND ({self.detections} saved)"
             return out, False, f"no board ({self.detections} saved)"
         if self.pipeline is not None:
@@ -114,6 +181,7 @@ class Preview:
                 self.writer.append(frame.image, frame.metadata)
             self.processed += 1
             big = cv2.resize(image, None, fx=3, fy=3, interpolation=cv2.INTER_NEAREST)
+            self.annotate.decorate(big, 3)
             color = (0, 200, 0) if detected else (0, 0, 230)
             cv2.putText(big, text, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.9, color, 2)
             if self.status != "streaming":
