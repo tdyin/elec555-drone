@@ -1,0 +1,17 @@
+{
+  "cx": 173.61260271402395,
+  "cy": 80.87446824580728,
+  "distortion": [
+    -0.015740149145216358,
+    -0.0666089915272861,
+    -0.004871024958933045,
+    0.004423965279444048,
+    0.021990177969199262
+  ],
+  "fx": 189.7024340293828,
+  "fy": 191.1481662539951,
+  "height": 244,
+  "provenance": "Checkerboard fit (held-out target met); 7x5 inner corners, square 0.024 m; 392 training / 98 held-out views; held-out RMS 0.416 px; source recording frames_sha256 7f5b40b2aff1789adcd3f1f920677317e2a87f5b7753cbdc98b56851fa38a800; report 071f1e0d4c79dcd387e3e1414940fafc018bca77960439f6b9ad7b977ff38919",
+  "schema_version": 1,
+  "width": 324
+}
