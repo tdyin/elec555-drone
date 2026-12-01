@@ -123,6 +123,7 @@ class CameraFeed:
         self.slot = LatestFrameSlot()
         self.worker = LiveRangingWorker(self.slot, pipeline.estimate, self.policy)
         self.end_reason: str | None = None
+        self.latest_frame = None  # newest received frame, for the optional view only
         self._thread = threading.Thread(target=self._receive, name="camera-receiver", daemon=True)
 
     def start(self) -> None:
@@ -132,6 +133,7 @@ class CameraFeed:
     def _receive(self) -> None:
         try:
             for frame in self.stream.frames():
+                self.latest_frame = frame
                 self.slot.put(frame)
             self.end_reason = "stream_ended"
         except Exception as exc:  # noqa: BLE001 - any failure just makes results stale
@@ -151,6 +153,127 @@ class CameraFeed:
     def stop(self) -> None:
         self.worker.stop()
         self.stream.close()
+
+
+STATE_COLORS = {"TRACK": (0, 200, 0), "HOLD": (0, 200, 230), "TAKEOFF": (0, 200, 230),
+                "LAND": (0, 0, 230), "ABORT": (0, 0, 230)}
+
+VIEW_PAGE = b"""<!doctype html><html><head><meta charset="utf-8"><title>Flight view</title>
+<style>body{margin:0;background:#111;color:#ccc;font:14px sans-serif;text-align:center}
+img{width:min(96vw,972px);margin-top:6px}</style></head><body><img src="/stream">
+<div>Read-only view. Keys (t, e, q, SPACE = abort) work only in the TERMINAL window.</div></body></html>"""
+
+
+class FlightView:
+    """Read-only browser view of the camera, tag overlay, and flight status. Never feeds control."""
+
+    def __init__(self, camera: CameraFeed, port: int = 8000, period_s: float = 0.15):
+        self.camera, self.port, self.period_s = camera, port, period_s
+        self.status: dict = {}
+        self._jpeg = None
+        self._cond = threading.Condition()
+        self._stop = threading.Event()
+        self._server = None
+
+    def update(self, record: dict) -> None:
+        self.status = record  # whole-dict replacement; the render thread only reads it
+
+    def render(self, now_ns: int | None = None):
+        import cv2
+        import numpy as np
+        now_ns = time.monotonic_ns() if now_ns is None else now_ns
+        frame = self.camera.latest_frame
+        record = self.status
+        vision = record.get("vision") or {}
+        if frame is None:
+            img = np.zeros((244 * 3, 324 * 3, 3), np.uint8)
+        else:
+            img = cv2.cvtColor(frame.image, cv2.COLOR_GRAY2BGR)
+            result = self.camera.worker.latest()
+            if result is not None and result.estimate.corners_px is not None \
+                    and frame.metadata.frame_id - result.metadata.frame_id <= 3:
+                color = (0, 200, 0) if vision.get("state") == "valid" else (0, 0, 230)
+                cv2.polylines(img, [np.rint(result.estimate.corners_px).astype(np.int32)], True, color, 2)
+            img = cv2.resize(img, None, fx=3, fy=3, interpolation=cv2.INTER_NEAREST)
+        state = record.get("state", "--")
+        cv2.putText(img, state, (12, 48), cv2.FONT_HERSHEY_SIMPLEX, 1.6,
+                    STATE_COLORS.get(state, (220, 220, 220)), 4)
+        depth, age = vision.get("depth_m"), vision.get("age_ms")
+        v = record.get("bounded_mps")
+        telemetry = record.get("telemetry") or {}
+        lines = [f"{record.get('reason', '')}",
+                 f"vision: {vision.get('state', '--')} ({vision.get('reason', '')})",
+                 f"Z = {depth:.3f} m" if depth is not None else "Z = --",
+                 f"age = {age:.0f} ms" if age is not None else "age = --",
+                 f"v cmd = {v:+.3f} m/s (+ = toward tag)" if v is not None else "v cmd = --",
+                 f"height {telemetry['z_m']:.2f} m" if telemetry.get("z_m") is not None else ""]
+        for i, line in enumerate(lines):
+            cv2.putText(img, line, (12, 90 + 32 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 0), 2)
+        if frame is None:
+            cv2.putText(img, "WAITING FOR CAMERA", (12, img.shape[0] - 20),
+                        cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 0, 230), 3)
+        else:
+            idle_s = (now_ns - frame.metadata.receive_timestamp_ns) / 1e9
+            if idle_s > 1.0:
+                cv2.putText(img, f"NO NEW FRAMES for {idle_s:.1f} s", (12, img.shape[0] - 20),
+                            cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 0, 230), 3)
+        ok, jpeg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 75])
+        return jpeg.tobytes() if ok else None
+
+    def _loop(self) -> None:
+        while not self._stop.wait(self.period_s):
+            try:
+                jpeg = self.render()
+            except Exception:  # noqa: BLE001 - the view must never disturb the flight
+                continue
+            with self._cond:
+                self._jpeg = jpeg
+                self._cond.notify_all()
+
+    def start(self) -> str:
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        view = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                try:
+                    if self.path != "/stream":
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/html")
+                        self.end_headers()
+                        self.wfile.write(VIEW_PAGE)
+                        return
+                    self.send_response(200)
+                    self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=f")
+                    self.end_headers()
+                    last = None
+                    while not view._stop.is_set():
+                        with view._cond:
+                            view._cond.wait_for(lambda: view._jpeg is not last or view._stop.is_set(), 1.0)
+                            jpeg = view._jpeg
+                        if jpeg is None or jpeg is last:
+                            continue
+                        last = jpeg
+                        self.wfile.write(b"--f\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                                         + str(len(jpeg)).encode() + b"\r\n\r\n" + jpeg + b"\r\n")
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", self.port), Handler)
+        self._server.daemon_threads = True
+        threading.Thread(target=self._server.serve_forever, daemon=True, name="view-http").start()
+        threading.Thread(target=self._loop, daemon=True, name="view-render").start()
+        return f"http://127.0.0.1:{self.port}/"
+
+    def stop(self) -> None:
+        self._stop.set()
+        with self._cond:
+            self._cond.notify_all()
+        if self._server is not None:
+            self._server.shutdown()
 
 
 class KeyReader:
@@ -207,7 +330,7 @@ class LiveFlightIO:
 
 
 def run_flight(*, uri: str, output: Path, limits, mount, envelope, camera_args: dict | None,
-               dry_run: bool, confirm=input, progress=print) -> dict:
+               dry_run: bool, view_port: int | None = None, confirm=input, progress=print) -> dict:
     """Interactive flight. ``camera_args`` None = no vision (hover-only test)."""
     from dataclasses import asdict
     from ..control.flight import HELP, FlightSession
@@ -237,6 +360,14 @@ def run_flight(*, uri: str, output: Path, limits, mount, envelope, camera_args: 
                             receive_delay_bound_s=camera_args["receive_delay_bound_s"],
                             max_age_s=limits.max_age_s)
         camera.start()
+    view = None
+    if camera is not None and view_port is not None:
+        view = FlightView(camera, view_port)
+        url = view.start()
+        import webbrowser
+        webbrowser.open(url)
+        progress(f"Live view: {url}  (read-only). CLICK BACK ON THIS TERMINAL: keys, including "
+                 "SPACE = abort, only work while the terminal has focus.")
     link = None
     keys = None
     log_file = None
@@ -248,6 +379,8 @@ def run_flight(*, uri: str, output: Path, limits, mount, envelope, camera_args: 
 
         def log(record: dict) -> None:
             log_file.write(dumps(record) + "\n")
+            if view is not None:
+                view.update(record)
             now = time.monotonic()
             if now - last_print[0] >= 0.5:
                 last_print[0] = now
@@ -269,6 +402,8 @@ def run_flight(*, uri: str, output: Path, limits, mount, envelope, camera_args: 
                                 log=log, status=lambda s: progress(f"\r>>> {s}\r"))
         result = session.run()
     finally:
+        if view is not None:
+            view.stop()
         if keys is not None:
             keys.close()
         if link is not None:

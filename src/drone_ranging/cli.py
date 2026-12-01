@@ -239,6 +239,9 @@ def main(argv: list[str] | None = None) -> int:
     fly.add_argument("--port", type=int, default=5000)
     fly.add_argument("--receive-delay-bound-ms", type=float,
                      help="Measured capture-to-receive bound; required with --calibration")
+    fly.add_argument("--view", action="store_true",
+                     help="Read-only browser view of camera, tag, and state (keys still go to the terminal)")
+    fly.add_argument("--view-port", type=int, default=8000)
     fly.add_argument("--dry-run", action="store_true", help="Connect and run the loop but send no setpoints")
     fly.add_argument("--bench-props-off", action="store_true",
                      help="Props-off bench test: hover check uses the commanded ramp. Never for flight")
@@ -287,7 +290,8 @@ def main(argv: list[str] | None = None) -> int:
             envelope = FlightEnvelope(height_m=args.height_m, max_flight_s=args.max_flight_s,
                                       fence_m=args.fence_m, bench_props_off=args.bench_props_off)
             summary = run_flight(uri=args.uri, output=args.output, limits=ControlLimits.load(args.limits),
-                                 mount=mount, envelope=envelope, camera_args=camera, dry_run=args.dry_run)
+                                 mount=mount, envelope=envelope, camera_args=camera, dry_run=args.dry_run,
+                                 view_port=args.view_port if args.view else None)
             print(f"\nend: {summary['end_reason']}; log in {args.output}")
             return 0 if summary["end_reason"] in ("operator_quit", "not_confirmed") else 6
         if args.command == "aideck-record":
