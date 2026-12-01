@@ -14,6 +14,7 @@ import termios
 import threading
 import time
 import tty
+from typing import Callable
 
 from ..acquisition.latest import LatestFrameSlot
 from ..config import Calibration, RangingConfig
@@ -158,17 +159,35 @@ class CameraFeed:
 STATE_COLORS = {"TRACK": (0, 200, 0), "HOLD": (0, 200, 230), "TAKEOFF": (0, 200, 230),
                 "LAND": (0, 0, 230), "ABORT": (0, 0, 230)}
 
-VIEW_PAGE = b"""<!doctype html><html><head><meta charset="utf-8"><title>Flight view</title>
-<style>body{margin:0;background:#111;color:#ccc;font:14px sans-serif;text-align:center}
-img{width:min(96vw,972px);margin-top:6px}</style></head><body><img src="/stream">
-<div>Read-only view. Keys (t, e, q, SPACE = abort) work only in the TERMINAL window.</div></body></html>"""
+BROWSER_KEYS = {" ": " ", "Escape": "\x1b", "t": "t", "e": "e", "d": "d", "l": "l", "q": "q", "x": "x"}
+
+
+def view_page(token: str) -> bytes:
+    """Live view; keys typed here are forwarded with a per-session token (no cross-site injection)."""
+    return f"""<!doctype html><html><head><meta charset="utf-8"><title>Flight view</title>
+<style>body{{margin:0;background:#111;color:#ccc;font:15px sans-serif;text-align:center}}
+img{{width:min(96vw,972px);margin-top:6px}} #k{{color:#ff0;font-weight:bold}}</style></head>
+<body><img src="/stream"><div>Keys work in this window or the terminal:
+t takeoff &middot; e track &middot; d stop tracking &middot; l land &middot; q land+quit &middot;
+<b>SPACE / Esc / x = ABORT</b> &nbsp; <span id="k"></span></div><script>
+const T={token!r}, K={list(BROWSER_KEYS)!r}, out=document.getElementById('k');
+addEventListener('keydown', ev => {{ const k = ev.key.length===1 ? ev.key.toLowerCase() : ev.key;
+  if (!K.includes(k)) return; ev.preventDefault();
+  fetch('/key', {{method:'POST', headers:{{'X-Token':T}}, body:k}})
+    .then(r => out.textContent = r.ok ? 'sent: ' + (k===' '?'SPACE':k) : 'KEY NOT SENT')
+    .catch(() => out.textContent = 'KEY NOT SENT - use the terminal'); }});
+</script></body></html>""".encode()
 
 
 class FlightView:
-    """Read-only browser view of the camera, tag overlay, and flight status. Never feeds control."""
+    """Browser view of the camera, tag overlay, and flight status. Its only input path is
+    forwarding operator keys (same set as the terminal) to ``key_sink``."""
 
     def __init__(self, camera: CameraFeed, port: int = 8000, period_s: float = 0.15):
+        import secrets
         self.camera, self.port, self.period_s = camera, port, period_s
+        self.token = secrets.token_urlsafe(16)
+        self.key_sink: Callable[[str], None] | None = None
         self.status: dict = {}
         self._jpeg = None
         self._cond = threading.Condition()
@@ -256,13 +275,29 @@ class FlightView:
             def log_message(self, *args):
                 pass
 
+            def do_POST(self):
+                if self.path != "/key" or self.headers.get("X-Token") != view.token:
+                    self.send_response(403)
+                    self.end_headers()
+                    return
+                length = min(int(self.headers.get("Content-Length") or 0), 16)
+                key = BROWSER_KEYS.get(self.rfile.read(length).decode(errors="ignore"))
+                if key is None or view.key_sink is None:
+                    self.send_response(409)
+                    self.end_headers()
+                    return
+                view.key_sink(key)
+                self.send_response(204)
+                self.end_headers()
+
             def do_GET(self):
                 try:
                     if self.path != "/stream":
                         self.send_response(200)
                         self.send_header("Content-Type", "text/html")
+                        self.send_header("Cache-Control", "no-store")
                         self.end_headers()
-                        self.wfile.write(VIEW_PAGE)
+                        self.wfile.write(view_page(view.token))
                         return
                     self.send_response(200)
                     self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=f")
@@ -321,6 +356,11 @@ class KeyReader:
         with self._lock:
             keys, self._keys = self._keys, []
         return keys
+
+    def inject(self, char: str) -> None:
+        """Key from the browser view; handled exactly like a terminal key."""
+        with self._lock:
+            self._keys.append(char)
 
     def close(self) -> None:
         self._stop.set()
@@ -384,14 +424,16 @@ def run_flight(*, uri: str, output: Path, limits, mount, envelope, camera_args: 
         url = view.start()
         import webbrowser
         webbrowser.open(url)
-        progress(f"Live view: {url}  (read-only). CLICK BACK ON THIS TERMINAL: keys, including "
-                 "SPACE = abort, only work while the terminal has focus.")
+        progress(f"Live view: {url}. Keys work in the view window or this terminal "
+                 "(SPACE = abort in both).")
     link = None
     keys = None
     log_file = None
     try:
         link = CrazyflieLink(uri, output / "toc_cache", send_motors=not dry_run, progress=progress)
         keys = KeyReader()
+        if view is not None:
+            view.key_sink = keys.inject
         log_file = (output / "flight.jsonl").open("x")
         last_print = [0.0]
 
