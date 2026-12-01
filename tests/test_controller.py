@@ -19,9 +19,9 @@ def m(depth, lateral=0.0, age=0.05, valid=True, frame_id=1):
 
 def test_config_file_loads_and_plan_caps_are_enforced():
     loaded = ControlLimits.load(CONFIGS / "control.json")
-    assert replace(loaded, provenance=LIMITS.provenance, track_dropout_s=0.0) == LIMITS
+    assert replace(loaded, provenance=LIMITS.provenance, track_dropout_s=0.0, max_age_s=0.25) == LIMITS
     assert loaded.track_dropout_s == 0.4  # deliberate: ~7 fps JPEG stream (see CLAUDE.md)
-    for override in ({"max_speed_mps": 0.2}, {"max_displacement_m": 0.3}, {"max_age_s": 0.5},
+    for override in ({"max_speed_mps": 0.2}, {"max_displacement_m": 0.3}, {"max_age_s": 0.7},
                      {"setpoint_m": 1.2}, {"kp_per_s": 0.0}, {"max_bearing_deg": 90},
                      {"provenance": " "}, {"deadband_m": math.nan}):
         with pytest.raises(ValueError):

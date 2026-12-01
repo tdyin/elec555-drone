@@ -18,7 +18,10 @@ from ..jsonio import identity, read_json
 # new validation, and a deliberate code change.
 PLAN_MAX_SPEED_MPS = 0.10
 PLAN_MAX_DISPLACEMENT_M = 0.20
-PLAN_MAX_AGE_S = 0.25
+# Raised from 0.25 s on 2026-12-01 (owner decision): C02 measured a 310 ms capture-to-receive
+# bound and frames arrive every 140-250 ms, so 0.25 s made every measurement stale. At the
+# 0.10 m/s cap, 0.6 s of age is <= 6 cm of motion; delay phase at kp 0.5/s is ~17 deg.
+PLAN_MAX_AGE_S = 0.6
 MAX_DT_S = 0.5
 
 
