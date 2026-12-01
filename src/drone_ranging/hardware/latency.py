@@ -61,20 +61,27 @@ def summarize(bounds_ms: list[float], frames: int) -> dict:
 
 
 def measure(stream, output: Path, *, duration_s: float, start_delay_s: float, http_port: int = 8001,
-            open_browser: bool = True, progress=print) -> dict:
+            period_ms: int = PERIOD_MS, open_browser: bool = True, progress=print) -> dict:
     from pupil_apriltags import Detector
     output.mkdir(parents=True, exist_ok=False)
-    body = page()
+    body = page(period_ms)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
 
         def do_GET(self):
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html")
-            self.end_headers()
-            self.wfile.write(body)
+            try:
+                if self.path != "/":
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # browser reloaded/closed the page (e.g. F11); harmless
 
     server = ThreadingHTTPServer(("127.0.0.1", http_port), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -88,6 +95,7 @@ def measure(stream, output: Path, *, duration_s: float, start_delay_s: float, ht
     wall_minus_mono_ns = time.time_ns() - time.monotonic_ns()
     rows, bounds = [], []
     started = time.monotonic()
+    end_reason = "complete"
     progress(f"Measuring for {duration_s:g} s")
     try:
         for frame in stream.frames():
@@ -96,15 +104,23 @@ def measure(stream, output: Path, *, duration_s: float, start_delay_s: float, ht
             row = {"frame_id": frame.metadata.frame_id, "receive_wall_ms": receive_wall_ms,
                    "ids": [int(d.tag_id) for d in found]}
             if len(found) == 1:
-                row["bound_ms"] = delay_upper_bound_ms(receive_wall_ms, int(found[0].tag_id))
+                row["bound_ms"] = delay_upper_bound_ms(receive_wall_ms, int(found[0].tag_id), period_ms)
                 bounds.append(row["bound_ms"])
             rows.append(row)
+            if len(rows) % 20 == 0:
+                progress(f"  {len(rows)} frames, {len(bounds)} decoded")
             if time.monotonic() - started >= duration_s:
                 break
+    except KeyboardInterrupt:
+        end_reason = "interrupted"
+    except Exception as exc:  # noqa: BLE001 - keep what was measured (e.g. stream freeze)
+        end_reason = f"{type(exc).__name__}: {exc}"
+        progress(f"stream ended early: {end_reason}")
     finally:
         stream.close()
         server.shutdown()
-    summary = summarize(bounds, len(rows))
+    summary = {**summarize(bounds, len(rows)), "period_ms": period_ms, "end_reason": end_reason,
+               "measured_s": round(time.monotonic() - started, 1)}
     with (output / "frames.jsonl").open("x") as f:
         for row in rows:
             f.write(json.dumps(row) + "\n")

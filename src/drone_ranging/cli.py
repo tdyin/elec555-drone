@@ -221,6 +221,7 @@ def main(argv: list[str] | None = None) -> int:
     lat.add_argument("--duration-s", type=float, default=30.0)
     lat.add_argument("--start-delay-s", type=float, default=15.0, help="Time to go full screen and aim")
     lat.add_argument("--http-port", type=int, default=8001)
+    lat.add_argument("--period-ms", type=int, default=50, help="Tag switching period")
     fly = commands.add_parser("fly", help="Interactive flight (F05). Run by the operator only, with a spotter")
     fly.add_argument("--uri", default="radio://0/80/2M/E7E7E7E7E7")
     fly.add_argument("--output", type=Path, required=True, help="New directory for the flight log")
@@ -266,7 +267,7 @@ def main(argv: list[str] | None = None) -> int:
             from .hardware.latency import measure
             summary = measure(WifiImageStream(args.host, args.port, timeout_s=5.0), args.output,
                               duration_s=args.duration_s, start_delay_s=args.start_delay_s,
-                              http_port=args.http_port)
+                              http_port=args.http_port, period_ms=args.period_ms)
             print(dumps(summary))
             return 0 if summary.get("decoded") else 4
         if args.command == "fly":
