@@ -19,8 +19,11 @@ def m(depth, lateral=0.0, age=0.05, valid=True, frame_id=1):
 
 def test_config_file_loads_and_plan_caps_are_enforced():
     loaded = ControlLimits.load(CONFIGS / "control.json")
-    assert replace(loaded, provenance=LIMITS.provenance, track_dropout_s=0.0, max_age_s=0.25) == LIMITS
+    assert replace(loaded, provenance=LIMITS.provenance, track_dropout_s=0.0, max_age_s=0.25,
+                   kp_per_s=LIMITS.kp_per_s, deadband_m=LIMITS.deadband_m) == LIMITS
     assert loaded.track_dropout_s == 0.4  # deliberate: ~7 fps JPEG stream (see CLAUDE.md)
+    assert (loaded.kp_per_s, loaded.deadband_m) == (1.0, 0.03)  # owner choice after g4-03
+    assert loaded.max_speed_mps == 0.1 and loaded.max_displacement_m == 0.2  # caps unchanged
     for override in ({"max_speed_mps": 0.2}, {"max_displacement_m": 0.3}, {"max_age_s": 0.7},
                      {"setpoint_m": 1.2}, {"kp_per_s": 0.0}, {"max_bearing_deg": 90},
                      {"provenance": " "}, {"deadband_m": math.nan}):
