@@ -1,0 +1,69 @@
+{
+  "camera": {
+    "errors": 0,
+    "out_of_order": 0,
+    "overwritten": 1,
+    "pending": 0,
+    "processed": 357,
+    "processing_max_ms": 25.710618,
+    "processing_p50_ms": 16.24716,
+    "received": 358,
+    "stream_end": null,
+    "taken": 357
+  },
+  "end_reason": "abort:keyboard_interrupt",
+  "final_state": "ABORT",
+  "link_lost_messages": [],
+  "max_tick_overrun_s": 0.0,
+  "ticks": 269,
+  "transitions": [
+    {
+      "from": "DISARMED",
+      "reason": "armed",
+      "time_s": 48337.185819841,
+      "to": "READY"
+    },
+    {
+      "from": "READY",
+      "reason": "takeoff_requested",
+      "time_s": 48337.285966428,
+      "to": "TAKEOFF"
+    },
+    {
+      "from": "TAKEOFF",
+      "reason": "fault:boundary_violation",
+      "time_s": 48337.485918024,
+      "to": "LAND"
+    },
+    {
+      "from": "LAND",
+      "reason": "landed",
+      "time_s": 48337.58596851,
+      "to": "DISARMED"
+    },
+    {
+      "from": "DISARMED",
+      "reason": "armed",
+      "time_s": 48347.186027097,
+      "to": "READY"
+    },
+    {
+      "from": "READY",
+      "reason": "fault:boundary_violation",
+      "time_s": 48347.28588353,
+      "to": "DISARMED"
+    },
+    {
+      "from": "DISARMED",
+      "reason": "armed",
+      "time_s": 48358.185852811,
+      "to": "READY"
+    },
+    {
+      "from": "READY",
+      "reason": "fault:boundary_violation",
+      "time_s": 48358.285947931,
+      "to": "DISARMED"
+    }
+  ]
+}

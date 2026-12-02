@@ -1,0 +1,57 @@
+{
+  "camera": {
+    "errors": 0,
+    "out_of_order": 0,
+    "overwritten": 0,
+    "pending": 0,
+    "processed": 509,
+    "processing_max_ms": 38.182689,
+    "processing_p50_ms": 23.602014,
+    "received": 509,
+    "stream_end": null,
+    "taken": 509
+  },
+  "end_reason": "operator_quit",
+  "final_state": "DISARMED",
+  "link_lost_messages": [],
+  "max_tick_overrun_s": 0.0,
+  "ticks": 344,
+  "transitions": [
+    {
+      "from": "DISARMED",
+      "reason": "armed",
+      "time_s": 60238.280606225,
+      "to": "READY"
+    },
+    {
+      "from": "READY",
+      "reason": "takeoff_requested",
+      "time_s": 60238.38077163,
+      "to": "TAKEOFF"
+    },
+    {
+      "from": "TAKEOFF",
+      "reason": "takeoff_complete",
+      "time_s": 60241.580736697,
+      "to": "HOLD"
+    },
+    {
+      "from": "HOLD",
+      "reason": "operator_enable_tracking",
+      "time_s": 60245.380610736,
+      "to": "TRACK"
+    },
+    {
+      "from": "TRACK",
+      "reason": "operator_land",
+      "time_s": 60264.080628602,
+      "to": "LAND"
+    },
+    {
+      "from": "LAND",
+      "reason": "landed",
+      "time_s": 60266.48061584,
+      "to": "DISARMED"
+    }
+  ]
+}

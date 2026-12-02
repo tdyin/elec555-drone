@@ -1,0 +1,68 @@
+{
+  "camera": {
+    "calibration": "configs/calibration.aideck-jpeg-qvga.json",
+    "config": "configs/ranging.aideck.json",
+    "host": "192.168.4.1",
+    "port": "5000",
+    "receive_delay_bound_s": "0.31"
+  },
+  "dry_run": false,
+  "envelope": {
+    "bench_props_off": false,
+    "ceiling_margin_m": 0.15,
+    "climb_mps": 0.2,
+    "descend_mps": 0.15,
+    "fence_m": 0.3,
+    "height_m": 0.4,
+    "hover_tolerance_m": 0.1,
+    "low_vbat_s": 1.0,
+    "max_flight_s": 90.0,
+    "min_vbat_arm_v": 3.8,
+    "min_vbat_flight_v": 3.0,
+    "settle_s": 1.0,
+    "takeoff_timeout_s": 8.0,
+    "telemetry_timeout_s": 0.5,
+    "touchdown_m": 0.05
+  },
+  "limits": {
+    "command_period_s": 0.1,
+    "deadband_m": 0.03,
+    "kp_per_s": 1.0,
+    "max_accel_mps2": 0.2,
+    "max_age_s": 0.6,
+    "max_bearing_deg": 10.0,
+    "max_depth_m": 1.0,
+    "max_displacement_m": 0.2,
+    "max_speed_mps": 0.1,
+    "min_depth_m": 0.5,
+    "provenance": "DEVELOPMENT_PLAN section 3 initial limits; track_dropout_s 0.4 added 2026-11-30 for the ~7 fps JPEG stream (zero velocity during gaps); max_age_s 0.6 from 2026-12-01 after C02 measured a 310 ms delay bound (data/bench/c02-latency-03); kp, acceleration, envelope, and bearing are UNTUNED placeholders pending bench/replay checks; 2026-12-01 after g4-03 (kp 0.5, deadband 0.05: ~3 s approach, stopped ~0.80 m): owner chose kp 1.0, deadband 0.03 for a quicker approach within the unchanged 0.10 m/s and 0.20 m caps",
+    "reacquire_s": 0.5,
+    "schema_version": 1,
+    "setpoint_m": 0.75,
+    "track_dropout_s": 0.4,
+    "vision_loss_land_s": 1.0
+  },
+  "mount": {
+    "body_from_camera": [
+      [
+        0.0,
+        0.0,
+        1.0
+      ],
+      [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        -1.0,
+        0.0
+      ]
+    ],
+    "provenance": "F01 2026-12-01: owner visually confirmed AI-deck camera faces the Crazyflie front (body +x), level within ~5 deg, image upright (camera +x = image right = body -y). Visual check only; sign to be confirmed in props-off vision test (depth > setpoint must command +vx).",
+    "verified": true
+  },
+  "started_unix_s": 1796171344.9152422,
+  "uri": "radio://0/80/2M/E7E7E7E7E7"
+}

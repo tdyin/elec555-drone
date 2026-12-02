@@ -2,7 +2,7 @@
 
 Format from [DEVELOPMENT_PLAN §6](../docs/DEVELOPMENT_PLAN.md): job ID / date / config or revision / evidence / result / next action.
 
-Software-only jobs are checked off when their acceptance test is met by software evidence. Their hardware-dependent prerequisites are still open. Each must be repeated once real data exists, as the plan's dependency columns state. A04 is checked off on real bench evidence; no flight gate has passed. See the [development log](development-log.md) for the chronological narrative through 2026-10-26.
+Software-only jobs are checked off when their acceptance test is met by software evidence. Their hardware-dependent prerequisites are still open. Each must be repeated once real data exists, as the plan's dependency columns state. A04 is checked off on real bench evidence. Flight results from 2026-12-01 are in the flight-session section below (G4: one formal pass). See the [development log](development-log.md) for the chronological narrative through 2026-10-26.
 
 Revision: working tree on top of `0ea07b2` (second session, uncommitted at time of logging). Environment: Linux x86_64, Python 3.13.9, packages per `requirements-lock.txt`. Full suite: `.venv/bin/python -m pytest -q` → 149 passed.
 
@@ -42,6 +42,18 @@ Deck fault (afternoon): with both decks reported fitted, 6 remote reboots gave 0
 Resolved 12:50: after reseating, 6/6 boots detect 3 decks (AI, Multi-ranger, Flow v2) with self-tests OK.
 
 Incident: the first contact stalled because the firmware did not answer memory-subsystem requests, over both radio and USB. A remote STM32 power cycle (motors off) fixed it, and it has not recurred in 8 connections. Details are in [setup.md](../docs/setup.md).
+
+## Flight session 2026-12-01 (owner-run flights, spotter present)
+
+Flights were started by the owner in their own terminal with `drone-ranging fly ... --output data/flight/<run>`. Logs are in `data/flight/` (not versioned). G4 scoring: `drone-ranging g4-score`. Summary and plots: [g4/RESULTS.md](g4/RESULTS.md).
+
+| Job | Date | Config / revision | Evidence | Result | Next action |
+| --- | --- | --- | --- | --- | --- |
+| C02 | 2026-12-01 | `aideck-latency` (`88231ca`..`cb0d067`) | `data/bench/c02-latency-03/` | **Pass.** Capture-to-receive delay bound 310 ms. `max_age_s` raised to 0.6 s (owner decision, `defb866`) | — |
+| F01 | 2026-12-01 | `a4f4363`, `configs/mount.json` | Owner visual check; props-off direction test (f06-vis) | **Pass.** Camera forward-facing, mount verified | — |
+| F06 | 2026-12-01 | `b7c14fe` | `data/bench/f06-vis-06`, `f06-vis-07`, `f06-tagcheck-01` | **Pass (props off).** Tag loss, stale stream, range exit: stop and land. Direction sign correct. 209/211 tag detections at flight distance. vis-05 got 0 frames (GAP8 frozen before start), which led to the 5 s camera check before arming | Radio-loss and process-kill tests in flight (not done) |
+| G2 (hover) | 2026-12-01 | `0dd1667` (hover setpoints), then `a830954` (position setpoints) | `data/flight/g2-hover-01`, `g2-hover-02`; [hover-drift.png](g4/hover-drift.png) | **Pass with position hold.** Velocity-only hover setpoints: forward drift about 0.24 m in 22 s. Position setpoints: about 0.12 m takeoff transient, then within ±0.04 m | — |
+| G4 | 2026-12-01 | g4-01..04: kp 0.5, deadband 0.05; g4-05/06: kp 1.0, deadband 0.03 (`28fecee`); all with 0.10 m/s, 0.2 m/s², 0.20 m caps | `data/flight/g4-01`..`g4-06`; [g4-depth.png](g4/g4-depth.png) | **1 formal pass (g4-03), not 3 consecutive.** g4-01: drift tripped the fence. g4-02: estimate ran away on the ground, fence refused lift-off. **g4-03: settle 2.1 s, hold max error 0.094 m, mean +0.014 m, landed.** g4-04: invalid start (0.796 m). g4-05: start 0.849 m (1 mm outside the check), 40 s hold, mean error 0.000 m. g4-06: settle 1.6 s, all errors after settling within 0.092 m, but the operator landed it at 18.7 s (< 20 s hold) | Frozen by owner decision for the presentation |
 
 ## Not checked, and why
 
