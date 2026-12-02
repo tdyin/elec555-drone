@@ -51,3 +51,9 @@ def test_fails_without_clean_landing():
 
 def test_never_tracked():
     assert score([{"time_s": 0, "state": "HOLD", "reason": "x"}])["reason"] == "never_tracked"
+
+
+def test_start_inside_deadband_is_not_a_valid_run():
+    # g4-04: hovered at 0.80 m, so it "settled" instantly without moving.
+    r = score(run([0.79] * 260))
+    assert not r["pass"] and r["reason"] == "start_not_near_0.9m"

@@ -17,7 +17,8 @@ def load_rows(log_dir: Path) -> list[dict]:
 
 
 def score(rows: list[dict], *, setpoint_m: float = 0.75, tolerance_m: float = 0.10,
-          settle_s: float = 10.0, hold_s: float = 20.0, max_gap_s: float = 1.0) -> dict:
+          settle_s: float = 10.0, hold_s: float = 20.0, max_gap_s: float = 1.0,
+          start_m: float = 0.90, start_tolerance_m: float = 0.05) -> dict:
     track = [i for i, r in enumerate(rows) if r["state"] == "TRACK"]
     if not track:
         return {"pass": False, "reason": "never_tracked"}
@@ -51,10 +52,14 @@ def score(rows: list[dict], *, setpoint_m: float = 0.75, tolerance_m: float = 0.
                           hold_mean_err_m=round(sum(errs) / len(errs), 4), hold_max_gap_s=round(gaps, 2),
                           hold_samples=len(window))
             break
+    start_ok = start_depth is not None and abs(start_depth - start_m) <= start_tolerance_m
     landed = any(r["state"] == "DISARMED" and r.get("reason") == "landed"
                  for r in rows[end + 1:])
     result["landed"] = landed
-    if settled_at is None:
+    if not start_ok:
+        # g4-04: started at 0.80 m, inside the deadband, so "settled" in 0 s without moving.
+        result.update({"pass": False, "reason": "start_not_near_0.9m"})
+    elif settled_at is None:
         result.update({"pass": False, "reason": "did_not_settle_and_hold"})
     elif not landed:
         result.update({"pass": False, "reason": "no_clean_landing"})
