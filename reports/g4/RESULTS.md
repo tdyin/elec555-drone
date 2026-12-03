@@ -78,8 +78,12 @@ g4-06 passes if the hold window is shortened to 15 s: settle 1.6 s, max error 0.
   on one condition, as described above.
 - **The gain changed between runs.** kp 0.5 with deadband 0.05 m was used for g4-01 to g4-04, and kp 1.0 with deadband 0.03 m for g4-05 and g4-06.
   The other limits were unchanged: 0.10 m/s, 0.2 m/s², 0.20 m displacement.
-- **Tracking stops after about 35–45 s.** The tag bearing slowly passes 10° while the Flow y
-  estimate stays near 0. This is probably yaw drift, but yaw is not logged, so it is unconfirmed.
+- **Tracking stops after about 35–45 s.** The tag bearing wanders by a few degrees throughout
+  (SD 2.5–3.8° per run) with no steady trend. g4-03 and g4-05 ended on fast swings across 10°:
+  −2.7° to +12.0° in the last 5 s of g4-03, and +5.0° to −12.0° in the last 4 s of g4-05. The
+  Flow y estimate stayed within about ±3 cm, far less than the ~20 cm of sideways motion a 15°
+  swing at 0.75 m would need, so a heading excursion is the likely cause. Yaw is not logged, so
+  this is unconfirmed. (Corrected 2026-12-03: an earlier version described a slow drift past 10°.)
 - **The AI-deck stream still freezes** (upstream issue #150). Only a power cycle recovers it. The
   freeze rate during flights was not measured.
 - **Not tested on hardware:** radio loss during flight, and killing the host process during

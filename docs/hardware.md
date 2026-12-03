@@ -2,6 +2,8 @@
 
 Detected deck stack (2026-10-26 12:55, 3 decks): AI-deck, Multi-ranger, Flow deck v2.
 
+**Update (2026-12-03, owner):** the Multi-ranger deck is not fitted. The G4 flights of 2026-12-01 used the AI-deck and Flow deck v2 only, so the 38 g mass below (measured with the Multi-ranger) overstates the flown vehicle.
+
 Photos (2026-10-26, owner): [top](../photo/drone_top.jpeg), [bottom](../photo/drone_bottom.jpeg), [front](../photo/drone_front.jpeg), [back](../photo/drone_back.jpeg), [left](../photo/drone_left.jpeg), [right](../photo/drone_right.jpeg), [scale](../photo/weight.jpeg). Observations below come from those photos and from software; a photo cannot prove pin engagement or electrical health.
 
 | Item | Status | Evidence / action |
