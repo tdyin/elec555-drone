@@ -1,0 +1,282 @@
+\documentclass[conference]{IEEEtran}
+% T1 selects IEEEtran's Times (ptm) under both pdfLaTeX and XeLaTeX/Tectonic;
+% without it XeTeX has no Unicode Times shape and falls back to Latin Modern.
+\usepackage[T1]{fontenc}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{array}
+\usepackage{url}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\title{Known-Target Monocular Ranging for a Nano-UAV:\\From Camera Calibration to Closed-Loop Flight}
+\author{\IEEEauthorblockN{Tongda Yin}\IEEEauthorblockA{Department of Electrical and Computer Engineering\\Rice University, Houston, TX, USA\\ty63@rice.edu}}
+\begin{document}
+\maketitle
+\begin{abstract}
+Nano-quadrotors have little payload to spare for range sensors, yet docking, inspection and close interaction all require holding a known distance from a target. This paper tests whether the low-resolution grayscale camera of a Crazyflie~2.1 nano-quadrotor can supply that distance to a 160-mm AprilTag. The camera streams $324\times244$ JPEG images at about 7~frames/s to a laptop, which decodes the tag, recovers optical-axis depth from its four corners with a planar pose solver, and closes a bounded proportional loop through a firmware position setpoint. Calibration gave a held-out RMS reprojection error of 0.416~pixels. In flight, all 957 frames read while tracking passed the vision gates, the controller used an estimate on 1382 of 1403 control ticks, and the stream did not freeze in 284~s of logged sessions. Of six attempts, one met the full criterion: its estimate started at 0.908~m, entered the $0.75\pm0.10$~m band after 2.1~s, and stayed there for 20~s with a mean deviation of $+1.43$~cm before landing. Three other runs held the band but each missed one formal condition. During the approaches, camera depth changed with onboard odometry at a ratio of 0.88--1.05, a check on relative scale; absolute accuracy remains to be measured.
+\end{abstract}
+\begin{IEEEkeywords}
+AprilTag, camera calibration, monocular ranging, nano-UAV, pose estimation, visual feedback
+\end{IEEEkeywords}
+
+\section{Introduction}
+Nano unmanned aerial vehicles (nano-UAVs), palm-sized quadrotors of a few tens of grams, can fly where larger vehicles cannot: between shelves, inside ducts and close to people~\cite{palossi,frontnet}. Many tasks there reduce to holding a known distance from a particular object, such as a charging pad, a surface under inspection or a landmark. The sensing budget is tight. A Crazyflie~2.1 weighs 27~g with a recommended payload of 15~g~\cite{cf21}, and its AI-deck camera board alone uses 4.4~g of that~\cite{aideck}.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\node[inner sep=0, anchor=south west] (img) at (0,0) {\includegraphics[width=.92\columnwidth]{setup.jpg}};
+\begin{scope}[x={(img.south east)}, y={(img.north west)},
+  lbl/.style={fill=white, draw, inner sep=1.5pt, font=\footnotesize}, >={Stealth[length=1.6mm]}]
+\node[lbl] (cf) at (0.62,0.55) {Crazyflie~2.1};
+\draw[->, thick] (cf.north) -- (0.685,0.68);
+\node[lbl] (tg) at (0.42,0.66) {AprilTag};
+\draw[->, thick] (tg.west) -- (0.26,0.72);
+\end{scope}
+\end{tikzpicture}
+\caption{Indoor test setup. The Crazyflie~2.1 hovers facing a 160-mm AprilTag, and marks on the floor set the nominal 0.90-m start and 0.75-m target. The task is to fly from the start to the target using the camera's distance estimate and hold there.}
+\label{fig:setup}
+\end{figure}
+
+A single camera can identify a target and measure its apparent size, but a distance in meters needs one more piece of information. For a printed square of known size, the spacing between its corners supplies that scale. The practical question is whether enough corner detail survives low resolution, JPEG compression and wireless transmission for the estimate to guide motion. The task here is deliberately small: approach a tag from about 0.90~m and hold at 0.75~m, measured as depth along the camera's optical axis (Fig.~\ref{fig:setup}). A 15-cm change is an exacting test when an early hover trial drifted 24~cm on its own.
+
+\emph{Scope and impact.} The study assumes one rigid, stationary tag of known size and identity; indoor lighting and a textured floor for optical-flow odometry; one-axis motion toward a tag that roughly faces the camera; and image processing on a laptop. It does not measure absolute ranging error, onboard energy or outdoor performance. If the approach works with this camera, a printed tag becomes a ranging aid that needs no onboard hardware beyond the camera deck, and the pipeline becomes a candidate for onboard execution.
+
+The contributions are (i) an end-to-end pipeline from calibration to closed-loop flight on a Crazyflie~2.1, with its acceptance gates, control limits and failure timeouts stated (Section~\ref{sec:method}); (ii) six logged flight attempts rescored with one criterion (Section~\ref{sec:results}); (iii) an analysis of the logs beyond pass or fail, covering measurement availability and age, stream continuity, deadband use and a camera--odometry scale check (Sections~\ref{sec:results}--\ref{sec:discussion}); and (iv) an account of the practical problems and how each was handled (Section~\ref{sec:discussion}). The work applies core computer-vision topics, namely the pinhole camera model, calibration, feature detection and pose estimation, inside a real feedback loop.
+
+\section{Related Work and Algorithm Selection}\label{sec:related}
+\subsection{Competing approaches for metric depth}
+Table~\ref{tab:methods} compares four ways to give a nano-UAV metric distance to a target.
+
+\emph{Active time of flight (ToF).} The Crazyflie Multi-ranger deck carries five single-zone VL53L1x sensors rated to 4~m and weighs 2.3~g~\cite{multi}. M\"uller et al. used $8\times8$ multizone ToF sensors for fully onboard nano-UAV localization, reaching 0.15-m accuracy with 3--7\% power overhead~\cite{tof}. ToF gives metric range directly, independent of texture and lighting, at little computational cost. It measures whatever surface fills its beam, however, so it cannot tell the target from the wall behind it, and a single zone gives no bearing. A forward channel aimed at the tag could still provide an independent depth check.
+
+\emph{Stereo.} Calibrated stereo recovers depth $Z=fb/d$ from focal length $f$, baseline $b$ and disparity $d$, on any textured surface. RAFT-Stereo estimates dense disparity with recurrent updates and achieves strong benchmark accuracy~\cite{raft}, at the cost of a large network for every image pair. At the other extreme, McGuire et al. ran edge-based stereo and optical flow on a 4-g stereo board to fly a 40-g pocket drone with onboard velocity estimation and obstacle avoidance~\cite{mcguire}. On a small airframe the baseline is the binding limit, because $|\partial Z/\partial d|=Z^2/(fb)$. The AI-deck also has only one camera.
+
+\emph{Learned monocular depth.} A network can predict depth at every pixel, including unmarked surfaces. Self-supervised models such as Lite-Mono~\cite{lite} recover depth only up to scale. Depth Anything V2~\cite{dav2} also offers metric variants, but they are fine-tuned on specific synthetic indoor or outdoor datasets, so their scale is not guaranteed for a different camera and scene. A related system on this hardware, PULP-Frontnet~\cite{frontnet}, runs a quantized network on the AI-deck's GAP8 processor to regress a person's position relative to the drone. It shows that learned relative pose estimation fits on board, but it needed a dataset collected and labeled for its one target class, and its scale is learned rather than geometric.
+
+\emph{Known-target pose (this work).} A printed fiducial such as AprilTag~\cite{olson,wang,tag}, combined with a planar pose solver such as infinitesimal plane-based pose estimation (IPPE)~\cite{ippe}, supplies identity and scale in one image. Its weaknesses mirror the strengths of ToF: the tag must be placed in advance, stay visible and span enough pixels to decode, and corner detection degrades in dim light and blur.
+
+Equation~(\ref{eq:size}) in Section~\ref{sec:method} has the form of the stereo sensitivity with the tag width $W$ in place of $b$: at 0.75~m a one-pixel error moves the tag estimate by 1.85~cm but a 5-cm stereo pair of the same cameras by 5.9~cm, before subpixel disparity or motion stereo. The tag's price is generality: the other three methods need no marker.
+
+\begin{table*}[t]
+\caption{Approaches to metric target depth on a nano-UAV}
+\label{tab:methods}\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}L{.11\textwidth}L{.13\textwidth}L{.14\textwidth}L{.15\textwidth}L{.19\textwidth}L{.2\textwidth}@{}}
+\hline
+Approach & Metric scale from & Target identity & Added onboard hardware & Compute and training data & Main failure modes\\ \hline
+Active ToF~\cite{multi,tof} & Light travel time & None; any surface in beam & Range-sensor deck (2.3~g for five zones) & Minimal; no training & Beam misses the tag or hits the background; no bearing from one zone\\[2pt]
+Stereo~\cite{raft,mcguire} & Calibrated baseline $b$ & Separate detector & Second synchronized camera & Disparity search or large network & Error $\propto Z^2/(fb)$ with a short $b$; textureless surfaces\\[2pt]
+Learned monocular~\cite{lite,dav2,frontnet} & Training data or external reference & Separate detector, or one trained class & None beyond the camera & 3.1--24.8\,M parameters (Lite-Mono, Depth Anything V2-Small); large training sets & Scale error outside the training domain\\[2pt]
+AprilTag + IPPE (this work)~\cite{tag,ippe} & Known tag width $W$ & Decoded tag ID & None; printed tag & Roughly linear in pixel count; no training & Tag occluded, too few pixels per code cell, dim or blurred\\ \hline
+\end{tabular}
+\end{table*}
+
+\subsection{Algorithm choice for a known target}
+Table~\ref{tab:algs} summarizes four recent algorithms that could produce the depth signal. DeepTag learns marker localization and decoding in two stages and can be trained on synthetic data~\cite{deeptag}. It targets blur and poor lighting but needs network inference and is untested on JPEGs this small. Lite-Mono is a compact convolutional--transformer network for self-supervised depth~\cite{lite}; it leaves metric scale unresolved and was evaluated on driving images of $640\times192$~pixels and larger. Depth Anything V2 learns broadly applicable depth by teacher--student training on synthetic and pseudo-labeled real images~\cite{dav2}. For one marked target, however, dense inference computes tens of thousands of depths that the controller never uses. AprilTag~3 supplies an identifier and four ordered corners without training~\cite{tag}, and IPPE recovers the pose of the square in closed form~\cite{ippe}.
+
+\begin{table}[t]
+\caption{Candidate vision algorithms for the depth signal}
+\label{tab:algs}\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}L{.21\columnwidth}L{.19\columnwidth}L{.27\columnwidth}L{.25\columnwidth}@{}}
+\hline
+Algorithm & Output & Training data; size & Metric scale\\ \hline
+DeepTag~\cite{deeptag} & Tag ID, corners & Supervised, synthetic possible; two network stages & Yes, from marker size\\[2pt]
+Lite-Mono~\cite{lite} & Dense depth & Self-supervised video; 3.1\,M parameters & No (up to scale)\\[2pt]
+Depth Anything V2-Small~\cite{dav2} & Dense depth & Synthetic and pseudo-labeled real; 24.8\,M parameters & Relative; metric variants tied to training domain\\[2pt]
+AprilTag 3 + IPPE~\cite{tag,ippe} & Tag ID, corners, 3-D pose & None; no learned weights & Yes, from tag width $W$\\ \hline
+\end{tabular}
+\end{table}
+
+Four requirements decide the choice. \emph{Identity:} the controller needs the depth of one specific object, which a tag decodes directly; a dense depth map would still need a separate detector to pick out the target. \emph{Time:} a frame arrives about every 143~ms after a delay of up to 310~ms, so processing must add little; AprilTag~3 with IPPE took a per-session median of 16--25~ms per frame on the laptop, under a fifth of the frame period. \emph{Accuracy:} by (\ref{eq:size}), the $\pm0.10$-m band at 0.75~m corresponds to about 5~pixels of width error, a fivefold margin over one-pixel corner errors. \emph{Data:} no labeled depth data exist for this camera, and AprilTag needs none. DeepTag would become the better choice if blur or low light, rather than resolution, dominated the failures. The alternatives were not benchmarked on this platform; the selection is judged by detection availability, processing time and setpoint tracking.
+
+\section{Methodology}\label{sec:method}
+\subsection{System overview}
+Fig.~\ref{fig:pipeline} shows the data path. The AI-deck's GAP8 processor captures $324\times244$ grayscale images, compresses them to JPEG and sends them through the deck's ESP32 Wi-Fi access point at about 7~frames/s. The laptop keeps only the newest decoded frame, so a slow stage drops old frames rather than queuing them. Detection, gating and pose estimation produce one depth per frame, and a 10-Hz controller turns the depth from the newest processed frame into a position setpoint, sent over the Crazyradio link. Detection cost is roughly linear in the $N=79{,}056$ pixels of a frame; decoding and pose estimation cost a fixed amount per candidate. Transport dominates the delay: up to 310~ms from capture to receipt, a median of 16--25~ms of processing, and up to 100~ms until the next control tick.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\footnotesize,
+  blk/.style={draw, rounded corners=2pt, align=center, text width=21mm, minimum height=8mm},
+  node distance=7mm and 6mm, >={Stealth[length=1.8mm]}]
+\node[blk] (fc) {Crazyflie\\position loop};
+\node[blk, right=of fc] (cam) {Camera + GAP8\\JPEG encode};
+\node[blk, right=of cam] (wifi) {ESP32 Wi-Fi\\$\approx$7 frames/s};
+\node[blk, below=of wifi] (dec) {Laptop: decode,\\newest frame};
+\node[blk, below=of cam] (det) {AprilTag 3,\\gates, IPPE};
+\node[blk, below=of fc] (ctl) {P control,\\limits, 10 Hz};
+\draw[->] (cam) -- (wifi);
+\draw[->] (wifi) -- node[right]{$\le$310 ms} (dec);
+\draw[->] (dec) -- (det);
+\draw[->] (det) -- node[above]{$t_z$} (ctl);
+\draw[->] (ctl) -- node[right]{setpoint} (fc);
+\draw[->, dashed] (fc) -- (cam);
+\end{tikzpicture}
+\caption{Closed-loop data path. The upper row runs on the aircraft and the lower row on the laptop; the setpoint travels over the Crazyradio link, and the dashed arrow indicates that vehicle motion moves the camera. The 310-ms bound covers capture to receipt.}
+\label{fig:pipeline}
+\end{figure}
+
+\subsection{Camera, calibration, and test geometry}
+The forward-facing camera streamed in the deployed $324\times244$ JPEG mode. The flown vehicle was the Crazyflie~2.1 with the AI-deck and a Flow deck~v2, whose optical-flow and height measurements fed the onboard position estimate; no range-sensor deck was fitted. A 160-mm tag (family tag36h11, ID~0) faced the approach path, with its center and the nominal flight height about 0.40~m above the floor. Floor marks set the nominal start and target positions (Fig.~\ref{fig:setup}) but did not measure depth in flight.
+
+Calibration used Zhang's planar method~\cite{zhang} as implemented in OpenCV~\cite{opencv}. Images were recorded in the deployed mode, because focal length in pixels depends on that mode's cropping and scaling. A checkerboard with $7\times5$ internal corners and 24-mm squares gave 392 views for fitting and 98 for validation. The fit gave $f_x=189.70$ and $f_y=191.15$~pixels and principal point $(c_x,c_y)=(173.61,80.87)$~pixels, with radial and tangential distortion; $c_y$ lies well above the image center.
+
+\subsection{From four corners to one depth estimate}\label{sec:geometry}
+Let $W=0.160$~m denote the side between detection corners and $w$ the mean horizontal span of the top and bottom edges after undistortion. The pinhole model for a front-facing tag gives the width-based depth and its local sensitivity to a one-pixel change:
+\begin{equation}
+ \widehat Z_{\rm width}=\frac{f_x W}{w},\qquad
+ \left|\frac{\partial \widehat Z_{\rm width}}{\partial w}\right|
+ =\frac{\widehat Z_{\rm width}^{\,2}}{f_x W}.
+ \label{eq:size}
+\end{equation}
+By (\ref{eq:size}), the tag spans 40.5~pixels at 0.75~m, and a one-pixel width error corresponds to 1.85~cm of depth there and 2.67~cm at 0.90~m.
+
+Decoding sets a second pixel requirement. A tag36h11 marker is a $6\times6$ grid of data cells inside a one-cell black border, so $W$ covers 8~cells. At 0.90~m the 160-mm tag spans 33.7~pixels, or 4.2~pixels per cell; a 96-mm tag would span 2.5~pixels per cell. If decoding needs about 4~pixels per cell, an assumed rule of thumb rather than a measured threshold, the far limit is $f_xW/32\approx0.95$~m. At the near end, the upper image edge limits a centered tag's half-width; with a 2-pixel border the limit is $f_y(W/2)/(c_y-2)\approx0.19$~m. Both are sampling bounds for a head-on tag, not measured limits, and neither holds in dim light or at oblique angles.
+
+Tilt shrinks the apparent width and biases a width-only estimate, so flight used the full pose. The raw corners, intrinsics and distortion coefficients were passed to OpenCV's \texttt{solvePnPGeneric} with the IPPE square solver~\cite{ippe,opencv}. For a planar target IPPE returns two candidate poses, because a nearly fronto-parallel square is consistent with two mirror-image tilts~\cite{schweighofer}. Candidates with non-positive depth are discarded, the rest are ranked by root-mean-square (RMS) reprojection residual, and the third translation component $t_z$ of the best is the optical-axis depth.
+
+The detector was AprilTag~3 (pupil-apriltags 1.0.4.post11) at full resolution: decimation~1, no blur, edge refinement on and decode sharpening 0.25. A measurement is accepted only if it passes six gates in order: (i) exactly one detection of ID~0, with at most one corrected bit; (ii) all corners at least 2~pixels inside the image, forming a convex quadrilateral; (iii) a shortest edge of at least 16~pixels; (iv) a best-candidate residual of at most 2~pixels; (v) an ambiguity check; and (vi) $0.1\le t_z\le3$~m. The ambiguity check applies when the second candidate's residual is also at most 2~pixels and within 0.25~pixels of the best, and its plane normal differs by more than $5^\circ$. The measurement is then rejected if the two translations differ by more than 1\% of depth; otherwise it is accepted and flagged as orientation-ambiguous, since the tilt is uncertain but the depth is not.
+
+\subsection{Flight feedback}\label{sec:control}
+The controller runs every $\Delta t=0.1$~s on the depth $\hat z_k$ from the newest processed frame, with error $e_k=\hat z_k-z^\ast$ and setpoint $z^\ast=0.75$~m:
+\begin{align}
+u_k&=\begin{cases}0, & |e_k|\le\delta,\\ k_p e_k, & \text{otherwise},\end{cases}\label{eq:law}\\
+v_k&=\operatorname{sat}_{[v_{k-1}\pm a_{\max}\Delta t]}\bigl(\operatorname{sat}_{v_{\max}}(u_k)\bigr),\label{eq:rate}\\
+s_k&=\operatorname{sat}_{s_{\max}}(s_{k-1}+v_k\Delta t),\qquad x^{\rm ref}_k=x_0+s_k.\label{eq:ref}
+\end{align}
+Here $\operatorname{sat}$ clips to the given range, $v_{\max}=0.10$~m/s, $a_{\max}=0.20$~m/s$^2$, $s_{\max}=0.20$~m, and $x_0$ is the position at arming. The onboard controller tracks $x^{\rm ref}_k$ with its Flow-deck position estimate, so the hover stays anchored when no measurement arrives. A depth that passes the six gates and is no older than 0.6~s is \emph{valid}; a valid depth that also lies within 0.50--1.00~m and $10^\circ$ of bearing is \emph{usable}. Only a usable depth drives (\ref{eq:law}); otherwise $v_k=0$ and the reference stops. Because the stream carries no capture timestamps, age is a conservative bound: the time since receipt plus the 310-ms delay bound. Runs 01--04 used $k_p=0.5$~s$^{-1}$ and $\delta=0.05$~m; runs 05--06 used $k_p=1.0$~s$^{-1}$ and $\delta=0.03$~m. With the lower gain the initial 0.15-m error requests 0.075~m/s, below the speed limit; with the higher gain the limit is active until the error falls below 0.10~m.
+
+A supervisor sequences the flight through DISARMED, READY, TAKEOFF, HOLD, TRACK and LAND. The flight program will not start without a camera frame within 5~s, and the operator can enable TRACK only after 0.5~s of continuously usable depth. In TRACK, a gap in usable depth is ridden through for up to 0.4~s at zero velocity; the supervisor then returns to HOLD and lands 1.0~s after the gap began unless 0.5~s of usable depth returns. A violation of the \mbox{0.30-m} position fence, or a battery below 3.0~V for 1~s, commands a landing. The operator's abort key instead enters an ABORT state that stops the motors at once.
+
+\subsection{Scoring}
+The scorer examines the first continuous tracking segment of each run. The first valid depth must lie within $0.90\pm0.05$~m. Within 10~s of tracking onset a 20-s interval must begin in which every valid depth lies within $0.75\pm0.10$~m, tracking stays active and no gap between valid depths exceeds 1~s; the vehicle must then land. The settling time is the delay from tracking onset to the start of the first such interval. The start condition was added after run 04, which began inside the band and would otherwise have passed without moving; all six runs are scored with the final rule. The project's goal was three consecutive passes. Logs, configuration, scorer and analysis scripts are available online~\cite{repo}.
+
+\section{Results}\label{sec:results}
+\subsection{Calibration, detection, and timing}
+The held-out RMS reprojection error was 0.416~pixels over 98 views. A stationary bench check near the 0.90-m start detected the tag in 209 of 211 consecutive frames (99.1\%); this describes availability at one placement, not ranging error. Across the six flight sessions the laptop processed 3416 of the 3424 frames received, the rest being superseded by newer frames, with per-session median processing times of 16.2--25.4~ms, a maximum of 42.4~ms and no errors.
+
+The control logs also measure availability in flight. In the tracking segments of runs 03--06, all 957 distinct frames read by the controller passed the six gates, and 464 of them (48.5\%) were flagged orientation-ambiguous. The controller used a depth on 1382 of 1403 ticks (98.5\%); on 13 ticks the newest frame was older than 0.6~s, and on 8 the bearing exceeded $10^\circ$ as tracking ended in runs 03 and 05. Because a segment ends when measurements fail, this describes availability while the tag stayed inside the envelope. The age bound at use had a median of 0.41~s in every run, about 0.10~s since receipt plus the 0.31-s transport bound, and a maximum of 0.598~s. No stream freeze occurred in the six logged sessions (284~s): the longest interval between new frames was 0.7~s, inside the 1-s scoring gap. A stream that has already frozen fails the 5-s check and leaves no log, so this is not a freeze rate.
+
+\subsection{Approach and hold}
+Table~\ref{tab:runs} reports the rescored runs. In run 03 the first valid depth was 0.908~m, and the qualifying hold began 2.1~s after tracking was enabled (Fig.~\ref{fig:trace}). Over the 20-s hold, the 200 valid control readings (139 distinct frames) deviated from the setpoint by 1.61~cm on average in absolute value, with a mean signed deviation of $+1.43$~cm and a largest deviation of 9.43~cm; the largest gap between them was 0.2~s. Tracking continued beyond the scored interval and ended on vision loss, after which the aircraft landed.
+
+\begin{table}[t]
+\caption{Rescored outcomes of the six flight attempts}
+\label{tab:runs}\centering\footnotesize
+\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{@{}c c c c c c c l@{}}
+\hline
+Run & $k_p$ & Start & Settle & Track$^{a}$ & Mean$^{b}$ & SD$^{b}$ & Scored outcome\\
+ & (s$^{-1}$) & (m) & (s) & (s) & (m) & (cm) & \\ \hline
+01 & 0.5 & --- & --- & --- & --- & --- & Fence, no tracking\\
+02 & 0.5 & --- & --- & --- & --- & --- & Fence, no lift-off\\
+03 & 0.5 & 0.908 & 2.1 & 35.3 & 0.753 & 1.5 & Passed\\
+04 & 0.5 & 0.796 & 0.0$^{c}$ & 41.4 & 0.764 & 2.3 & Start inside band\\
+05 & 1.0 & 0.8487 & 0.0$^{c}$ & 44.6 & 0.740 & 1.2 & Start 1.3~mm short\\
+06 & 1.0 & 0.919 & 1.6$^{d}$ & 18.6 & 0.746 & 1.3 & Landed at 18.7~s\\ \hline
+\end{tabular}\\[2pt]
+\parbox{\columnwidth}{\footnotesize $^{a}$Time from first to last logged tracking tick; in run 06 the transition to landing occurred at 18.7~s. $^{b}$Camera depth from 5~s after tracking onset, one value per distinct frame. $^{c}$First valid depth already inside the band. $^{d}$With a 15-s hold window; no 20-s window fits.}
+\end{table}
+
+\begin{figure}[t]
+\centering\includegraphics[width=\columnwidth]{trace.pdf}
+\caption{Camera-estimated depth in run 03, plotted once per distinct valid frame during tracking. The shaded region is the evaluation band, its center line is the 0.75-m setpoint, and the bracket marks the qualifying hold.}
+\label{fig:trace}
+\end{figure}
+
+\begin{table*}[t]
+\caption{Challenges encountered and how they were addressed}
+\label{tab:challenges}\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}L{.2\textwidth}L{.33\textwidth}L{.41\textwidth}@{}}
+\hline
+Challenge & Effect & Response\\ \hline
+Camera stream freezes~\cite{issue150} & Stream stops after under a second to about a minute; only a power cycle recovers it & Rebuilt JPEG streamer with a 50-ms frame delay; land on stale data; refuse to start without a frame within 5~s; power-cycle recovery used on the bench only\\
+No capture timestamps & Measurement age unknown & Screen-clock test bounded the delay at 310~ms; age limit set to 0.6~s\\
+Deployed stream mode & Intrinsics of the default mode do not apply to $324\times244$ JPEG & Recalibrated in the deployed mode (490 views)\\
+Small tag (96~mm) & 2.5~pixels per code cell at 0.90~m; detection unreliable during setup & 160-mm tag: 4.2~pixels per cell; 209 of 211 bench detections\\
+Hover drift with velocity setpoints & 0.24~m forward in 22~s; fence trip in run 01 & Firmware position setpoints anchored at arming; about $\pm0.04$~m after the takeoff transient\\
+Position estimate runaway & Estimate diverged on the ground in run 02 & Fence check stopped the takeoff; attempt repeated\\
+Start inside target band & Run 04 ``passed'' without moving & Scorer requires a start within $0.90\pm0.05$~m\\
+Battery arming threshold & 3.9-V threshold blocked flights & Arm at 3.8~V or more at rest; land if below 3.0~V for 1~s\\ \hline
+\end{tabular}
+\end{table*}
+
+Most of each hold was not actively commanded by the vision loop. Over the tracking segments of runs 03--06 the error was inside the deadband, where (\ref{eq:law}) outputs zero, on 91\%, 95\%, 85\% and 82\% of ticks. The hold was therefore kept mainly by the onboard position controller, with the vision loop correcting only excursions beyond $\delta$.
+
+From 5~s after tracking onset, the standard deviation of depth was 1.2--1.5~cm in runs 03, 05 and 06 and 2.3~cm in run 04 (Table~\ref{tab:runs}). These spreads include real vehicle motion, so they bound the frame-to-frame estimation noise from above; the three lower values are below the 1.85~cm that one pixel of width represents at 0.75~m. The 9.43-cm maximum in run 03 occurred before 5~s, while the vehicle was still closing on the setpoint; afterwards its largest deviation was 4.2~cm.
+
+Run 01, flown before the switch to position setpoints, hovered on velocity commands, drifted forward and tripped the \mbox{0.30-m} fence before tracking. In run 02 a diverging position estimate on the ground tripped the fence during takeoff, before lift-off. Run 04 began at 0.796~m, inside both the band and the 0.05-m deadband, so it held without approaching. Run 05 began at 0.8487~m, 1.3~mm short of the start window but outside its 0.03-m deadband, so it approached by about 0.10~m and then held the band for about 40~s. The operator landed run 06 after 18.7~s of tracking, before a 20-s hold could complete; rescoring it with a 15-s window gives a settling time of 1.6~s and a peak deviation of 9.23~cm. With the higher gain the estimate dipped to 0.708~m (run 05) and 0.710~m (run 06) before settling, a 4-cm undershoot; run 03 did not undershoot. The tag's bearing wandered in every tracked run (standard deviation 2.5--3.8$^\circ$), and runs 03 and 05 ended on fast swings across the $10^\circ$ envelope: from $-2.7^\circ$ to $12.0^\circ$ in the last 5~s of run 03 and from $5.0^\circ$ to $-12.0^\circ$ in the last 4~s of run 05.
+
+\subsection{Consistency with onboard odometry}
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=\columnwidth, height=3.5cm, xmin=0, xmax=8, ymin=0.68, ymax=0.95,
+  xlabel={Time since tracking onset (s)}, ylabel={Depth (m)},
+  label style={font=\footnotesize}, tick label style={font=\footnotesize},
+  ytick={0.70,0.80,0.90}, yticklabel style={/pgf/number format/fixed, /pgf/number format/precision=2},
+  legend style={font=\scriptsize, at={(0.98,0.97)}, anchor=north east, row sep=-2pt, inner sep=1.5pt},
+  legend cell align=left, clip=true]
+\fill[gray!15] (axis cs:0,0.65) rectangle (axis cs:8,0.85);
+\draw[gray, thin] (axis cs:0,0.75) -- (axis cs:8,0.75);
+\addplot[black, densely dashed, const plot, thick] table[x=t, y=ref] {approach-g4-06.dat};
+\addlegendentry{Position setpoint}
+\addplot[blue!70!black, thick] table[x=t, y=odo] {approach-g4-06.dat};
+\addlegendentry{Flow-deck odometry}
+\addplot[red!80!black, only marks, mark=*, mark size=0.9pt, unbounded coords=discard] table[x=t, y=cam] {approach-g4-06.dat};
+\addlegendentry{Camera depth}
+\end{axis}
+\end{tikzpicture}
+\caption{Approach in run 06: camera depth (dots, plotted when read) against the depth implied by Flow-deck displacement and by the position setpoint, counted from the first camera reading. The setpoint stops at the 0.20-m limit near 2.4~s; the vehicle moves about 3~cm past it, and the camera sees the same dip.}
+\label{fig:approach}
+\end{figure}
+
+The Flow-deck position estimate does not use the camera, so it can check two things the camera cannot check on itself (Fig.~\ref{fig:approach}). The first is scale. During the first 6~s of tracking, when the vehicle moved most, a linear fit of camera depth against Flow-deck forward displacement gives slopes of $-0.89$, $-1.00$ and $-0.94$ in runs 03, 05 and 06 (ideal $-1$), with residuals of 0.6--0.9~cm, when each image is paired with odometry 0.20--0.25~s earlier, the delay that best aligns them; any delay from 0 to 0.4~s keeps the slopes within 0.88--1.05, and run 04 barely moved. A scale error in $f_x$ or $W$ would change the slope by the same factor, so the two sensors agree on scale to within about 12\%, though neither is ground truth. The second is dynamics. The odometry followed the absolute setpoint $x^{\rm ref}$ about 0.4--0.65~s behind, so the onboard loop is not fast compared with the vision loop. With a first-order lag $T=0.55$~s, the loop $k_p e^{-s\tau}/[s(Ts+1)]$ at the median age bound $\tau=0.41$~s has a phase margin of about $64^\circ$ for $k_p=0.5$~s$^{-1}$ and $43^\circ$ for $1.0$~s$^{-1}$, ignoring the deadband, which was active on most ticks, and the rarely active rate limits.
+
+\section{Discussion}\label{sec:discussion}
+\subsection{What the flight demonstrates}
+The passing flight ties the camera measurement to a control action: the vehicle began beyond the band, approached and held. Because the same estimate drove the controller and the score, a systematic scale error in focal length or printed tag width would shift the physical hold point without showing up as error. The odometry check constrains such an error only to about 12\%, or up to 9~cm at the setpoint, so the $+1.43$-cm mean is a control deviation; absolute accuracy requires an independent reference.
+
+\subsection{Challenges and responses}
+Table~\ref{tab:challenges} lists the problems that shaped the experiment. The most serious, the stream freeze~\cite{issue150}, could not be fixed: the recommended replacement streamer needed a JTAG hardware-debug programmer that never connected to the deck. The project therefore flew a rebuilt streamer and treated a frozen stream as stale data. No freeze occurred during the logged flights, but six sessions are too few to give a rate.
+
+\subsection{Hover, visibility, delay, and next steps}
+With a 0.15-m approach, hover quality mattered. The position-hold hover showed a 0.12-m takeoff transient and then excursions of about $\pm0.04$~m in the onboard estimate~\cite{repo}. Both the scoring start rule and the gain changed after run 04, so runs 03--06 are not repeats of one configuration, and the goal of three consecutive passes remains open.
+
+Dim lighting and blur made the tag corners hard to distinguish during setup, and changes in illumination, yaw or motion can shrink the operating range below the sampling bounds of Section~\ref{sec:geometry}. Bearing swings ended runs 03 and 05. A $15^\circ$ swing at 0.75~m would need about 20~cm of sideways motion, but the Flow-deck lateral estimate stayed within $\pm3$~cm, so an unlogged heading excursion is the likely cause; heading was not logged, so this is unconfirmed. A yaw loop driven by the measured bearing would keep the tag centered.
+
+Delay lets the reference run ahead of what the camera has seen, since it stops only when a reading up to 0.41~s old enters the deadband and the vehicle trails it by about 0.5~s; at these speeds the deadband offset largely compensated. Taking the target as the odometry position at tracking onset plus the first reading's error, the reference in runs 05 and 06 stopped 0.5 and 1.4~cm beyond it, in run 06 at the 0.20-m displacement limit. The odometry then went 2.5 and 3.4~cm past the stopped reference (Fig.~\ref{fig:approach}), similar to the $\pm0.04$-m hover excursions; in run 03 the excess was 1.9~cm. Camera and odometry differ by up to 2~cm over these moves, so the split is approximate, but most of the undershoot appears to come from the onboard position hold rather than the vision estimate. Camera timestamps and a tighter hover would address both effects.
+
+The flight logs measure availability and relative scale but not accuracy. The next experiment should measure the error of valid estimates at several surveyed distances, orientations and lighting levels; a forward range sensor aimed at the tag would add an in-flight depth reference. A calibrated side view should then measure physical hold error over repeated flights with fixed settings.
+
+\section{Conclusion}
+A calibrated $324\times244$ grayscale camera supplied enough information to guide a Crazyflie~2.1 nano-quadrotor toward a known-size AprilTag indoors. Every frame read during tracking passed the vision gates, the stream did not freeze during the logged flights, and camera depth agreed with onboard odometry on scale to within about 12\%. One of six attempts met the full start, approach, 20-s hold and landing criterion, and three more held the band but each missed one formal condition. The vision loop acted mainly during the approach, and most of the 4-cm undershoot at the higher gain appears to come from the onboard position hold. The experiment establishes feasibility for a short, host-processed approach; independent distance measurements and repeated trials with fixed settings are needed to quantify physical accuracy and operating range.
+
+\begin{thebibliography}{20}
+\bibitem{palossi} D. Palossi, A. Loquercio, F. Conti, E. Flamand, D. Scaramuzza, and L. Benini, ``A 64-mW DNN-based visual navigation engine for autonomous nano-drones,'' \emph{IEEE Internet Things J.}, vol. 6, no. 5, pp. 8357--8371, 2019.
+\bibitem{frontnet} D. Palossi, N. Zimmerman, A. Burrello, F. Conti, H. M\"uller, L. M. Gambardella, L. Benini, A. Giusti, and J. Guzzi, ``Fully onboard AI-powered human-drone pose estimation on ultralow-power autonomous flying nano-UAVs,'' \emph{IEEE Internet Things J.}, vol. 9, no. 3, pp. 1913--1929, 2022.
+\bibitem{cf21} Bitcraze AB, ``Crazyflie 2.1 datasheet.'' Accessed: Dec. 3, 2026. [Online]. Available: \url{https://www.bitcraze.io/documentation/hardware/crazyflie_2_1/crazyflie_2_1-datasheet.pdf}
+\bibitem{aideck} Bitcraze AB, ``AI deck 1.1.'' Accessed: Dec. 3, 2026. [Online]. Available: \url{https://www.bitcraze.io/products/ai-deck/}
+\bibitem{multi} Bitcraze AB, ``Multi-ranger deck.'' Accessed: Dec. 3, 2026. [Online]. Available: \url{https://www.bitcraze.io/products/multi-ranger-deck/}
+\bibitem{tof} H. M\"uller, N. Zimmerman, T. Polonelli, M. Magno, J. Behley, C. Stachniss, and L. Benini, ``Fully on-board low-power localization with multizone time-of-flight sensors on nano-UAVs,'' in \emph{Proc. Design, Autom. Test Eur. Conf. (DATE)}, 2023, doi: 10.23919/DATE56975.2023.10137327.
+\bibitem{raft} L. Lipson, Z. Teed, and J. Deng, ``RAFT-Stereo: Multilevel recurrent field transforms for stereo matching,'' in \emph{Proc. Int. Conf. 3D Vis. (3DV)}, 2021, pp. 218--227.
+\bibitem{mcguire} K. McGuire, G. de Croon, C. De Wagter, K. Tuyls, and H. Kappen, ``Efficient optical flow and stereo vision for velocity estimation and obstacle avoidance on an autonomous pocket drone,'' \emph{IEEE Robot. Autom. Lett.}, vol. 2, no. 2, pp. 1070--1076, 2017.
+\bibitem{lite} N. Zhang, F. Nex, G. Vosselman, and N. Kerle, ``Lite-Mono: A lightweight CNN and transformer architecture for self-supervised monocular depth estimation,'' in \emph{Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2023, pp. 18537--18546.
+\bibitem{dav2} L. Yang, B. Kang, Z. Huang, Z. Zhao, X. Xu, J. Feng, and H. Zhao, ``Depth Anything V2,'' in \emph{Proc. Adv. Neural Inf. Process. Syst. (NeurIPS)}, vol. 37, 2024, pp. 21875--21911.
+\bibitem{olson} E. Olson, ``AprilTag: A robust and flexible visual fiducial system,'' in \emph{Proc. IEEE Int. Conf. Robot. Autom. (ICRA)}, 2011, pp. 3400--3407.
+\bibitem{wang} J. Wang and E. Olson, ``AprilTag 2: Efficient and robust fiducial detection,'' in \emph{Proc. IEEE/RSJ Int. Conf. Intell. Robots Syst. (IROS)}, 2016, pp. 4193--4198.
+\bibitem{tag} M. Krogius, A. Haggenmiller, and E. Olson, ``Flexible layouts for fiducial tags,'' in \emph{Proc. IEEE/RSJ Int. Conf. Intell. Robots Syst. (IROS)}, 2019, pp. 1898--1903.
+\bibitem{ippe} T. Collins and A. Bartoli, ``Infinitesimal plane-based pose estimation,'' \emph{Int. J. Comput. Vis.}, vol. 109, no. 3, pp. 252--286, 2014.
+\bibitem{deeptag} Z. Zhang, Y. Hu, G. Yu, and J. Dai, ``DeepTag: A general framework for fiducial marker design and detection,'' \emph{IEEE Trans. Pattern Anal. Mach. Intell.}, vol. 45, no. 3, pp. 2931--2944, 2023.
+\bibitem{zhang} Z. Zhang, ``A flexible new technique for camera calibration,'' \emph{IEEE Trans. Pattern Anal. Mach. Intell.}, vol. 22, no. 11, pp. 1330--1334, 2000.
+\bibitem{opencv} G. Bradski, ``The OpenCV library,'' \emph{Dr. Dobb's J. Softw. Tools}, vol. 25, no. 11, pp. 120--125, 2000.
+\bibitem{schweighofer} G. Schweighofer and A. Pinz, ``Robust pose estimation from a planar target,'' \emph{IEEE Trans. Pattern Anal. Mach. Intell.}, vol. 28, no. 12, pp. 2024--2030, 2006.
+\bibitem{repo} T. Yin, ``ELEC555 drone: Replayable AprilTag ranging,'' project software, calibration configuration, flight-session records, G4 evaluation and analysis scripts, Dec. 2026. [Online]. Available: \url{https://github.com/tdyin/elec555-drone}
+\bibitem{issue150} ``AI-deck Wi-Fi video stream freezes after short time,'' Issue \#150, bitcraze/aideck-gap8-examples, GitHub, Jun. 27, 2025. Accessed: Dec. 3, 2026. [Online]. Available: \url{https://github.com/bitcraze/aideck-gap8-examples/issues/150}
+\end{thebibliography}
+\end{document}
